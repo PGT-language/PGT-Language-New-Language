@@ -346,9 +346,15 @@ fn cmdHelp(args []string) {
         return
     }
     outln("commands:")
+    var* width = 0
+    for c in commands {
+        if len(c.Usage) > width {
+            width = len(c.Usage)
+        }
+    }
     for c in commands {
         var* name = c.Usage
-        while len(name) < 20 {
+        while len(name) < width + 2 {
             name = name + " "
         }
         colored(sys.Cyan, "  " + name)
