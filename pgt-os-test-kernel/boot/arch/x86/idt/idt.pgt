@@ -108,7 +108,7 @@ c {
     };
 
     extern uint64_t pgt_isr_table[48];
-    extern void pgt_on_interrupt(int32_t vector, int64_t error, int64_t rip) __asm__("pgt.pgt-os-test-kernel/boot/arch/x86/idt.OnInterrupt");
+    extern void pgt_on_interrupt(int32_t vector, int64_t error, int64_t rip, int64_t cs) __asm__("pgt.pgt-os-test-kernel/boot/arch/x86/idt.OnInterrupt");
 
     static struct pgt_gate pgt_idt[256];
     static struct pgt_idtr pgt_idtr;
@@ -137,7 +137,7 @@ c {
 
     void pgt_isr_dispatch(struct pgt_frame *f)
     {
-        pgt_on_interrupt((int32_t)f->vector, (int64_t)f->error, (int64_t)f->rip);
+        pgt_on_interrupt((int32_t)f->vector, (int64_t)f->error, (int64_t)f->rip, (int64_t)f->cs);
     }
 }
 
@@ -193,12 +193,24 @@ fn ExceptionName(vec int) string {
     return "exception"
 }
 
-fn OnInterrupt(vec int, err int64, rip int64) {
+fn kernelOnly(vec int, err int64, rip int64) {
+}
+
+var* userFault fn(int, int64, int64) = kernelOnly
+
+fn SetUserFaultHandler(h fn(int, int64, int64)) {
+    userFault = h
+}
+
+fn OnInterrupt(vec int, err int64, rip int64, cs int64) {
     if vec < 32 {
         lastException = vec
         if vec == 3 {
             breakpoints++
             return
+        }
+        if (cs & 3) == 3 {
+            userFault(vec, err, rip)
         }
         text.Println("EXCEPTION " + vec + " (" + ExceptionName(vec) + ") err=" + err + " rip=" + text.Hex(uint64(rip)) + " cr2=" + text.Hex(cpu.ReadCR2()))
         cpu.Halt()

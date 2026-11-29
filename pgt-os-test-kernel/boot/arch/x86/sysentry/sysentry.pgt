@@ -1,0 +1,120 @@
+package sysentry
+
+#use (
+    "asm"
+    "c"
+)
+
+asm {
+    .text
+    .p2align 4
+    .global pgt_syscall_entry
+pgt_syscall_entry:
+    mov [rip + pgt_syscall_user_rsp], rsp
+    mov rsp, [rip + pgt_syscall_kernel_rsp]
+    push qword ptr [rip + pgt_syscall_user_rsp]
+    push r11
+    push rcx
+    push rdi
+    push rsi
+    push rdx
+    push r8
+    push r9
+    push r10
+    push rbp
+    mov r9, r8
+    mov r8, r10
+    mov rcx, rdx
+    mov rdx, rsi
+    mov rsi, rdi
+    mov rdi, rax
+    cld
+    call pgt_syscall_dispatch
+    pop rbp
+    pop r10
+    pop r9
+    pop r8
+    pop rdx
+    pop rsi
+    pop rdi
+    pop rcx
+    pop r11
+    pop rsp
+    sysretq
+}
+
+c {
+    #include <stdint.h>
+
+    extern void pgt_syscall_entry(void);
+    extern int64_t pgt_syscall_handle(int64_t n, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e) __asm__("pgt.pgt-os-test-kernel/boot/arch/x86/sysentry.Dispatch");
+
+    static uint8_t pgt_syscall_stack[65536] __attribute__((aligned(16)));
+    uint64_t pgt_syscall_user_rsp;
+    uint64_t pgt_syscall_kernel_rsp;
+
+    static void pgt_wrmsr(uint32_t msr, uint64_t v)
+    {
+        __asm__ volatile("wrmsr" : : "c"(msr), "a"((uint32_t)v), "d"((uint32_t)(v >> 32)));
+    }
+
+    static uint64_t pgt_rdmsr(uint32_t msr)
+    {
+        uint32_t lo, hi;
+        __asm__ volatile("rdmsr" : "=a"(lo), "=d"(hi) : "c"(msr));
+        return ((uint64_t)hi << 32) | lo;
+    }
+
+    void pgt_syscall_setup(void)
+    {
+        pgt_syscall_kernel_rsp = (uint64_t)pgt_syscall_stack + sizeof pgt_syscall_stack;
+        pgt_wrmsr(0xC0000080, pgt_rdmsr(0xC0000080) | 1);
+        pgt_wrmsr(0xC0000081, (0x13ULL << 48) | (0x08ULL << 32));
+        pgt_wrmsr(0xC0000082, (uint64_t)pgt_syscall_entry);
+        pgt_wrmsr(0xC0000084, 0x700);
+    }
+
+    int64_t pgt_syscall_dispatch(int64_t n, int64_t a, int64_t b, int64_t c, int64_t d, int64_t e)
+    {
+        int64_t r = pgt_syscall_handle(n, a, b, c, d, e);
+        __asm__ volatile("cli");
+        return r;
+    }
+
+    void pgt_enter_user(uint64_t rip, uint64_t rsp)
+    {
+        __asm__ volatile("cli\n"
+                         "pushq $0x1b\n"
+                         "pushq %1\n"
+                         "pushq $0x202\n"
+                         "pushq $0x23\n"
+                         "pushq %0\n"
+                         "iretq\n"
+                         :
+                         : "r"(rip), "r"(rsp)
+                         : "memory");
+        __builtin_unreachable();
+    }
+}
+
+extern fn pgt_syscall_setup()
+extern fn pgt_enter_user(rip uint64, rsp uint64)
+
+fn unhandled(n int64, a int64, b int64, c int64, d int64, e int64) int64 {
+    return -1
+}
+
+var* handler fn(int64, int64, int64, int64, int64, int64) int64 = unhandled
+
+fn Init(h fn(int64, int64, int64, int64, int64, int64) int64) {
+    handler = h
+    pgt_syscall_setup()
+}
+
+fn Dispatch(n int64, a int64, b int64, c int64, d int64, e int64) int64 {
+    return handler(n, a, b, c, d, e)
+}
+
+fn EnterUser(rip uint64, rsp uint64) {
+    pgt_enter_user(rip, rsp)
+}

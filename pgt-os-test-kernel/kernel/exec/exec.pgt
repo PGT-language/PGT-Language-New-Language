@@ -1,0 +1,128 @@
+package exec
+
+#use (
+    "pgt-os-test-kernel/boot/arch/x86/sysentry"
+    "pgt-os-test-kernel/kernel/mm/vmm"
+    "pgt-os-test-kernel/kernel/mm/mem"
+    "pgt-os-test-kernel/kernel/mm/pmm"
+)
+
+const StackTop uint64 = 0x00007FFFFFFFF000
+const StackPages = 64
+
+var* image uint64 = 0
+var* imageSize uint64 = 0
+var* lastError = ""
+
+fn Error() string {
+    return lastError
+}
+
+fn u16(addr uint64) uint64 {
+    return uint64(mem.Peek16(addr)) & 0xFFFF
+}
+
+fn u32(addr uint64) uint64 {
+    return uint64(mem.Peek32(addr)) & 0xFFFFFFFF
+}
+
+fn fail(msg string) uint64 {
+    lastError = msg
+    return 0
+}
+
+fn copyToUser(dst uint64, src uint64, n uint64) bool {
+    var* done uint64 = 0
+    while done < n {
+        var* virt = dst + done
+        var* phys = vmm.Translate(virt)
+        if phys == 0 {
+            return false
+        }
+        var* chunk = 4096 - (virt & 4095)
+        if chunk > n - done {
+            chunk = n - done
+        }
+        if src == 0 {
+            mem.MemFill(pmm.Virt(phys), 0, chunk)
+        } else {
+            mem.MemMove(pmm.Virt(phys), src + done, chunk)
+        }
+        done += chunk
+    }
+    return true
+}
+
+fn loadSegment(ph uint64) bool {
+    var* offset = mem.Peek64(ph + 8)
+    var* vaddr = mem.Peek64(ph + 16)
+    var* filesz = mem.Peek64(ph + 32)
+    var* memsz = mem.Peek64(ph + 40)
+    var* writable = (u32(ph + 4) & 2) != 0
+    if memsz < filesz || !vmm.IsUserRange(vaddr, memsz) || offset + filesz > imageSize {
+        lastError = "bad program header"
+        return false
+    }
+    var* page = vaddr & vmm.AddrMask
+    while page < vaddr + memsz {
+        if vmm.MapUser(page, writable) == 0 {
+            lastError = "out of memory"
+            return false
+        }
+        page += 4096
+    }
+    if !copyToUser(vaddr, image + offset, filesz) {
+        lastError = "copy failed"
+        return false
+    }
+    return copyToUser(vaddr + filesz, 0, memsz - filesz)
+}
+
+fn Load(addr uint64, size uint64) uint64 {
+    image = addr
+    imageSize = size
+    if size < 64 || u32(addr) != 0x464C457F {
+        return fail("not an ELF file")
+    }
+    if mem.Peek8(addr + 4) != 2 || u16(addr + 18) != 0x3E {
+        return fail("not an x86-64 ELF")
+    }
+    var* entry = mem.Peek64(addr + 24)
+    var* phoff = mem.Peek64(addr + 32)
+    var* phentsize = u16(addr + 54)
+    var* phnum = u16(addr + 56)
+    if phoff + phentsize * phnum > size {
+        return fail("program headers out of range")
+    }
+    var* loaded = 0
+    for i in 0..int(phnum) {
+        var* ph = addr + phoff + uint64(i) * phentsize
+        if u32(ph) == 1 {
+            if !loadSegment(ph) {
+                return 0
+            }
+            loaded++
+        }
+    }
+    if loaded == 0 {
+        return fail("no loadable segments")
+    }
+    var* page = StackTop - uint64(StackPages) * 4096
+    while page < StackTop {
+        if vmm.MapUser(page, true) == 0 {
+            return fail("out of memory for the stack")
+        }
+        page += 4096
+    }
+    copyToUser(StackTop - uint64(StackPages) * 4096, 0, uint64(StackPages) * 4096)
+    return entry
+}
+
+fn Run(addr uint64, size uint64) bool {
+    var* entry = Load(addr, size)
+    if entry == 0 {
+        return false
+    }
+    sysentry.EnterUser(entry, StackTop - 16)
+    return true
+}

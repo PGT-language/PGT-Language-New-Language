@@ -17,7 +17,7 @@ c {
     static uint64_t pgt_gdt[7];
     static uint8_t pgt_tss[104] __attribute__((aligned(16)));
     static uint8_t pgt_df_stack[16384] __attribute__((aligned(16)));
-    static uint8_t pgt_rsp0_stack[16384] __attribute__((aligned(16)));
+    static uint8_t pgt_rsp0_stack[65536] __attribute__((aligned(16)));
     static struct pgt_gdt_desc pgt_gdtr;
 
     void pgt_gdt_build(void)

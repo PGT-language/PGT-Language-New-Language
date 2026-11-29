@@ -78,6 +78,25 @@ c {
     static volatile struct pgt_limine_request pgt_limine_memmap_request = {
         {PGT_LIMINE_MAGIC_0, PGT_LIMINE_MAGIC_1, 0x67cf3d9d378a806fULL, 0xe304acdfc50c3c62ULL}, 0, NULL};
 
+    struct pgt_limine_file
+    {
+        uint64_t revision;
+        void *address;
+        uint64_t size;
+        char *path;
+    };
+
+    struct pgt_limine_module_response
+    {
+        uint64_t revision;
+        uint64_t count;
+        struct pgt_limine_file **modules;
+    };
+
+    __attribute__((used, section(".limine_requests")))
+    static volatile struct pgt_limine_request pgt_limine_module_request = {
+        {PGT_LIMINE_MAGIC_0, PGT_LIMINE_MAGIC_1, 0x3e7e279702be32afULL, 0xca1c4f3bd1280ceeULL}, 0, NULL};
+
     __attribute__((used, section(".limine_requests_end")))
     static volatile uint64_t pgt_limine_end_marker[2] = {0xadc0e0531bb10d03ULL, 0x9572709f31764c62ULL};
 
@@ -96,6 +115,15 @@ c {
     int32_t pgt_fb_height(void) { return (int32_t)pgt_fb()->height; }
     int32_t pgt_fb_pitch(void) { return (int32_t)pgt_fb()->pitch; }
     int32_t pgt_fb_bpp(void) { return (int32_t)pgt_fb()->bpp; }
+
+    int32_t pgt_module_count(void)
+    {
+        struct pgt_limine_module_response *r = pgt_limine_module_request.response;
+        return r ? (int32_t)r->count : 0;
+    }
+
+    uint64_t pgt_module_addr(int32_t i) { return (uint64_t)((struct pgt_limine_module_response *)pgt_limine_module_request.response)->modules[i]->address; }
+    uint64_t pgt_module_size(int32_t i) { return ((struct pgt_limine_module_response *)pgt_limine_module_request.response)->modules[i]->size; }
 
     uint64_t pgt_hhdm_offset(void)
     {
@@ -122,6 +150,9 @@ extern fn pgt_fb_height() int
 extern fn pgt_fb_pitch() int
 extern fn pgt_fb_bpp() int
 extern fn pgt_hhdm_offset() uint64
+extern fn pgt_module_count() int
+extern fn pgt_module_addr(i int) uint64
+extern fn pgt_module_size(i int) uint64
 extern fn pgt_mm_count() int
 extern fn pgt_mm_base(i int) uint64
 extern fn pgt_mm_length(i int) uint64
@@ -203,4 +234,16 @@ fn MemmapTypeName(t int) string {
         }
     }
     return "unknown"
+}
+
+fn ModuleCount() int {
+    return pgt_module_count()
+}
+
+fn ModuleAddr(i int) uint64 {
+    return pgt_module_addr(i)
+}
+
+fn ModuleSize(i int) uint64 {
+    return pgt_module_size(i)
 }

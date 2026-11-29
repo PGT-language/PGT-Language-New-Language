@@ -1,0 +1,103 @@
+package vmm
+
+#use (
+    "pgt-os-test-kernel/boot/arch/x86/cpu"
+    "pgt-os-test-kernel/kernel/mm/mem"
+    "pgt-os-test-kernel/kernel/mm/pmm"
+)
+
+const Present uint64 = 1
+const Writable uint64 = 2
+const User uint64 = 4
+const AddrMask uint64 = 0x000FFFFFFFFFF000
+const UserTop uint64 = 0x0000800000000000
+
+fn newTable() uint64 {
+    var* frame = pmm.Alloc()
+    if frame == 0 {
+        return 0
+    }
+    mem.MemFill(pmm.Virt(frame), 0, 4096)
+    return frame
+}
+
+fn index(virt uint64, level int) uint64 {
+    return (virt >> uint64(12 + 9 * level)) & 511
+}
+
+fn nextTable(table uint64, idx uint64) uint64 {
+    var* slot = pmm.Virt(table) + idx * 8
+    var* entry = mem.Peek64(slot)
+    if (entry & Present) == 0 {
+        var* frame = newTable()
+        if frame == 0 {
+            return 0
+        }
+        mem.Poke64(slot, frame | Present | Writable | User)
+        return frame
+    }
+    if (entry & User) == 0 || (entry & Writable) == 0 {
+        mem.Poke64(slot, entry | Writable | User)
+    }
+    return entry & AddrMask
+}
+
+fn leafSlot(virt uint64) uint64 {
+    var* table = cpu.ReadCR3() & AddrMask
+    var* level = 3
+    while level > 0 {
+        table = nextTable(table, index(virt, level))
+        if table == 0 {
+            return 0
+        }
+        level--
+    }
+    return pmm.Virt(table) + index(virt, 0) * 8
+}
+
+fn IsUserRange(addr uint64, size uint64) bool {
+    return addr < UserTop && size <= UserTop - addr
+}
+
+fn MapUser(virt uint64, writable bool) uint64 {
+    if !IsUserRange(virt, 4096) {
+        return 0
+    }
+    var* page = virt & AddrMask
+    var* slot = leafSlot(page)
+    if slot == 0 {
+        return 0
+    }
+    var* entry = mem.Peek64(slot)
+    var* frame = entry & AddrMask
+    if (entry & Present) == 0 {
+        frame = pmm.Alloc()
+        if frame == 0 {
+            return 0
+        }
+    }
+    var* flags = Present | User
+    if writable {
+        flags = flags | Writable
+    }
+    mem.Poke64(slot, frame | flags)
+    cpu.Invlpg(page)
+    return frame
+}
+
+fn Translate(virt uint64) uint64 {
+    var* table = cpu.ReadCR3() & AddrMask
+    var* level = 3
+    while level >= 0 {
+        var* entry = mem.Peek64(pmm.Virt(table) + index(virt, level) * 8)
+        if (entry & Present) == 0 {
+            return 0
+        }
+        if level == 0 {
+            return (entry & AddrMask) + (virt & 4095)
+        }
+        table = entry & AddrMask
+        level--
+    }
+    return 0
+}
