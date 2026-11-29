@@ -1,0 +1,211 @@
+package syscall
+
+#use (
+    "pgt-os-test-kernel/boot/arch/x86/idt"
+    "pgt-os-test-kernel/boot/arch/x86/cpu"
+    "pgt-os-test-kernel/boot/arch/x86/pit"
+    "pgt-os-test-kernel/drivers/keyboard"
+    "pgt-os-test-kernel/drivers/console"
+    "pgt-os-test-kernel/drivers/serial"
+    "pgt-os-test-kernel/kernel/mm/vmm"
+    "pgt-os-test-kernel/kernel/mm/mem"
+    "pgt-os-test-kernel/kernel/mm/pmm"
+    "pgt-os-test-kernel/boot/limine"
+    "pgt-os-test-kernel/drivers/rtc"
+)
+
+const (
+    Exit = iota
+    Write
+    ReadKey
+    Wait
+    ConsoleInfo
+    SetCursor
+    SetColor
+    Clear
+    ClearToEnd
+    WriteAt
+    ShowCursor
+    BlinkCursor
+    ReserveBottom
+    SetCursorColor
+    Time
+    Rtc
+    MemInfo
+    Memmap
+    IrqInfo
+    KbLocks
+    KbInterrupted
+    KbFlush
+    Reboot
+    Halt
+    Log
+)
+
+const MaxBuffer uint64 = 1048576
+
+fn noExit(code int64) {
+}
+
+var* onExit fn(int64) = noExit
+
+fn SetExitHandler(h fn(int64)) {
+    onExit = h
+}
+
+fn userBuffer(ptr int64, n int64) bool {
+    return n >= 0 && uint64(n) <= MaxBuffer && vmm.IsUserRange(uint64(ptr), uint64(n))
+}
+
+fn writeUser(ptr int64, n int64, toConsole bool) int64 {
+    if !userBuffer(ptr, n) {
+        return -1
+    }
+    for i in 0..int(n) {
+        var* b = int(mem.Peek8(uint64(ptr) + uint64(i)))
+        serial.WriteByte(b)
+        if toConsole {
+            console.PutChar(b)
+        }
+    }
+    return n
+}
+
+fn writeAtUser(x int64, y int64, ptr int64, n int64) int64 {
+    if !userBuffer(ptr, n) {
+        return -1
+    }
+    var* s = ""
+    for i in 0..int(n) {
+        s = s + string(char(int(mem.Peek8(uint64(ptr) + uint64(i)))))
+    }
+    console.WriteAt(int(x), int(y), s)
+    return n
+}
+
+fn consoleInfo(what int64) int64 {
+    switch what {
+        case 0 { return int64(console.Cols()) }
+        case 1 { return int64(console.Rows()) }
+        case 2 { return int64(console.TextRows()) }
+        case 3 { return int64(console.CursorX()) }
+        case 4 { return int64(console.CursorY()) }
+        case 5 { return int64(console.Scrolls()) }
+        case 6 { return int64(console.Foreground()) }
+        case 7 { return int64(console.Background()) }
+        case 8 { return int64(console.Width()) }
+        case 9 { return int64(console.Height()) }
+    }
+    return -1
+}
+
+fn timeInfo(what int64) int64 {
+    switch what {
+        case 0 { return pit.UptimeMs() }
+        case 1 { return pit.Ticks() }
+        case 2 { return int64(pit.TickHz()) }
+    }
+    return -1
+}
+
+fn rtcPacked() int64 {
+    var* t = rtc.Now()
+    return (int64(t.Year) << 40) | (int64(t.Month) << 32) | (int64(t.Day) << 24) | (int64(t.Hour) << 16) | (int64(t.Minute) << 8) | int64(t.Second)
+}
+
+fn memInfo(what int64) int64 {
+    switch what {
+        case 0 { return int64(pmm.UsableBytes()) }
+        case 1 { return int64(pmm.Allocated()) }
+        case 2 { return int64(limine.HhdmOffset()) }
+    }
+    return -1
+}
+
+fn memmap(i int64, what int64) int64 {
+    if i < 0 {
+        return int64(limine.MemmapCount())
+    }
+    if i >= int64(limine.MemmapCount()) {
+        return -1
+    }
+    switch what {
+        case 0 { return int64(limine.MemmapBase(int(i))) }
+        case 1 { return int64(limine.MemmapLength(int(i))) }
+        case 2 { return int64(limine.MemmapType(int(i))) }
+    }
+    return -1
+}
+
+fn irqInfo(what int64) int64 {
+    switch what {
+        case 0 { return int64(idt.IrqCount()) }
+        case 1 { return int64(idt.Breakpoints()) }
+        case 2 { return int64(keyboard.LastScancode()) }
+        case 3 { return int64(keyboard.Dropped()) }
+    }
+    return -1
+}
+
+fn kbLocks() int64 {
+    var* m int64 = 0
+    if keyboard.CapsLock() {
+        m = m | 1
+    }
+    if keyboard.NumLock() {
+        m = m | 2
+    }
+    if keyboard.ScrollLock() {
+        m = m | 4
+    }
+    return m
+}
+
+fn wait() int64 {
+    cpu.Sti()
+    cpu.Hlt()
+    cpu.Cli()
+    return 0
+}
+
+fn flag(b bool) int64 {
+    if b {
+        return 1
+    }
+    return 0
+}
+
+fn Dispatch(n int64, a int64, b int64, c int64, d int64, e int64) int64 {
+    switch n {
+        case Exit {
+            onExit(a)
+            return 0
+        }
+        case Write { return writeUser(a, b, true) }
+        case Log { return writeUser(a, b, false) }
+        case ReadKey { return int64(keyboard.Read()) }
+        case Wait { return wait() }
+        case ConsoleInfo { return consoleInfo(a) }
+        case SetCursor { console.SetCursor(int(a), int(b)) }
+        case SetColor { console.SetColor(int(a), int(b)) }
+        case Clear { console.Clear() }
+        case ClearToEnd { console.ClearToEnd() }
+        case WriteAt { return writeAtUser(a, b, c, d) }
+        case ShowCursor { console.ShowCursor(a != 0) }
+        case BlinkCursor { console.BlinkCursor(a != 0) }
+        case ReserveBottom { console.ReserveBottom(int(a)) }
+        case SetCursorColor { console.SetCursorColor(int(a)) }
+        case Time { return timeInfo(a) }
+        case Rtc { return rtcPacked() }
+        case MemInfo { return memInfo(a) }
+        case Memmap { return memmap(a, b) }
+        case IrqInfo { return irqInfo(a) }
+        case KbLocks { return kbLocks() }
+        case KbInterrupted { return flag(keyboard.Interrupted()) }
+        case KbFlush { keyboard.Flush() }
+        case Reboot { cpu.Reboot() }
+        case Halt { cpu.Halt() }
+        default { return -1 }
+    }
+    return 0
+}

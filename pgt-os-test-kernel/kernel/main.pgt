@@ -1,6 +1,7 @@
 package main
 
 #use (
+    "pgt-os-test-kernel/boot/arch/x86/sysentry"
     "pgt-os-test-kernel/boot/arch/x86/gdt"
     "pgt-os-test-kernel/boot/arch/x86/idt"
     "pgt-os-test-kernel/boot/arch/x86/cpu"
@@ -9,13 +10,14 @@ package main
     "pgt-os-test-kernel/drivers/keyboard"
     "pgt-os-test-kernel/drivers/console"
     "pgt-os-test-kernel/drivers/serial"
+    "pgt-os-test-kernel/kernel/syscall"
     "pgt-os-test-kernel/kernel/mm/pmm"
-    "pgt-os-test-kernel/kernel/shell"
+    "pgt-os-test-kernel/kernel/exec"
     "pgt-os-test-kernel/boot/limine"
     "pgt-os-test-kernel/kernel/text"
 )
 
-const Version = "0.2"
+const Version = "0.3"
 const Banner = "PGT OS " + Version + " - a kernel written in PGT"
 
 fn showMemory() {
@@ -63,6 +65,32 @@ fn kmain() {
 
     cpu.Int3()
     text.Println("breakpoint handled, count=" + idt.Breakpoints())
-    shell.Version(Version)
-    shell.Run()
+    syscall.SetExitHandler(onUserExit)
+    idt.SetUserFaultHandler(onUserFault)
+    sysentry.Init(syscall.Dispatch)
+    text.Println("syscall/sysret ready, starting the shell in ring 3")
+    startShell()
+}
+
+fn startShell() {
+    if limine.ModuleCount() == 0 {
+        text.Println("no user program was loaded; halting")
+        cpu.Halt()
+    }
+    if !exec.Run(limine.ModuleAddr(0), limine.ModuleSize(0)) {
+        text.Println("cannot start the shell: " + exec.Error())
+        cpu.Halt()
+    }
+}
+
+fn onUserExit(code int64) {
+    text.Println("shell exited with code " + code + ", restarting")
+    startShell()
+}
+
+fn onUserFault(vec int, err int64, rip int64) {
+    console.SetColor(console.Red, console.Black)
+    text.Println("shell crashed: " + idt.ExceptionName(vec) + " err=" + err + " rip=" + text.Hex(uint64(rip)) + ", restarting")
+    console.SetColor(console.Gray, console.Black)
+    startShell()
 }

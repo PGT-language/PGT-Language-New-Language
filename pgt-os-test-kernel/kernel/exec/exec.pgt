@@ -123,6 +123,6 @@ fn Run(addr uint64, size uint64) bool {
     if entry == 0 {
         return false
     }
-    sysentry.EnterUser(entry, StackTop - 16)
+    sysentry.EnterUser(entry, StackTop - 8)
     return true
 }
