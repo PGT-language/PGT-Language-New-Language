@@ -1,0 +1,30 @@
+package sys
+
+struct Time {
+    Year int
+    Month int
+    Day int
+    Hour int
+    Minute int
+    Second int
+}
+
+fn Now() Time {
+    var* p = call0(SysRtc)
+    return Time{Year: int(p >> 40), Month: int((p >> 32) & 0xFF), Day: int((p >> 24) & 0xFF), Hour: int((p >> 16) & 0xFF), Minute: int((p >> 8) & 0xFF), Second: int(p & 0xFF)}
+}
+
+fn two(v int) string {
+    if v < 10 {
+        return "0" + v
+    }
+    return "" + v
+}
+
+fn Clock(t Time) string {
+    return two(t.Hour) + ":" + two(t.Minute) + ":" + two(t.Second)
+}
+
+fn Date(t Time) string {
+    return "" + t.Year + "-" + two(t.Month) + "-" + two(t.Day)
+}

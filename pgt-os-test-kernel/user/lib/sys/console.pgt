@@ -1,0 +1,105 @@
+package sys
+
+const Black = 0x000000
+const White = 0xFFFFFF
+const Gray = 0xAAAAAA
+const DarkGray = 0x555555
+const Red = 0xFF5555
+const Green = 0x55FF55
+const Blue = 0x5555FF
+const Yellow = 0xFFFF55
+const Cyan = 0x55FFFF
+const Magenta = 0xFF55FF
+const Navy = 0x1A2A4A
+
+fn info(what int64) int {
+    return int(call1(SysConsoleInfo, what))
+}
+
+fn Ready() bool {
+    return Cols() > 0
+}
+
+fn Cols() int {
+    return info(0)
+}
+
+fn Rows() int {
+    return info(1)
+}
+
+fn TextRows() int {
+    return info(2)
+}
+
+fn CursorX() int {
+    return info(3)
+}
+
+fn CursorY() int {
+    return info(4)
+}
+
+fn Scrolls() int {
+    return info(5)
+}
+
+fn Foreground() int {
+    return info(6)
+}
+
+fn Background() int {
+    return info(7)
+}
+
+fn FramebufferWidth() int {
+    return info(8)
+}
+
+fn FramebufferHeight() int {
+    return info(9)
+}
+
+fn SetCursor(col int, row int) {
+    call2(SysSetCursor, int64(col), int64(row))
+}
+
+fn SetColor(fg int, bg int) {
+    call2(SysSetColor, int64(fg), int64(bg))
+}
+
+fn Clear() {
+    call0(SysClear)
+}
+
+fn ClearToEnd() {
+    call0(SysClearToEnd)
+}
+
+fn WriteAt(col int, row int, s string) {
+    Call(SysWriteAt, int64(col), int64(row), pgt_user_str_addr(s), int64(len(s)))
+}
+
+fn ShowCursor(on bool) {
+    var* v int64 = 0
+    if on {
+        v = 1
+    }
+    call1(SysShowCursor, v)
+}
+
+fn BlinkCursor(phase bool) {
+    var* v int64 = 0
+    if phase {
+        v = 1
+    }
+    call1(SysBlinkCursor, v)
+}
+
+fn ReserveBottom(lines int) {
+    call1(SysReserveBottom, int64(lines))
+}
+
+fn SetCursorColor(color int) {
+    call1(SysSetCursorColor, int64(color))
+}

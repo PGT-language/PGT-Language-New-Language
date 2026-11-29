@@ -1,0 +1,715 @@
+package main
+
+#use "pgt-os-user/lib/sys"
+
+const Prompt = "pgt> "
+const HistoryMax = 32
+
+struct Command {
+    Name string
+    Usage string
+    Help string
+}
+
+var* commands []Command = []
+var* history []string = []
+var* line []int = []
+var* pos = 0
+var* startY = 0
+var* lastScrolls = 0
+var* lastKeyTick int64 = 0
+var* lastStatusSecond int64 = -1
+var* lastLocks = -1
+var* histIndex = 0
+var* draft = ""
+var* textColor = 0xAAAAAA
+var* running = true
+var* version = "0.3"
+
+fn register(name string, usage string, help string) {
+    commands = append(commands, Command{Name: name, Usage: usage, Help: help})
+}
+
+fn setup() {
+    register("help", "help [command]", "list commands or describe one")
+    register("clear", "clear", "clear the screen")
+    register("echo", "echo <text>", "print the text")
+    register("about", "about", "show system information")
+    register("uptime", "uptime", "time since boot")
+    register("date", "date", "current date and time from the RTC")
+    register("mem", "mem", "physical memory summary")
+    register("memmap", "memmap", "bootloader memory map")
+    register("cpu", "cpu", "processor vendor and model")
+    register("irq", "irq", "interrupt and keyboard statistics")
+    register("color", "color [name]", "change the text color")
+    register("history", "history", "show entered commands")
+    register("calc", "calc <a> <op> <b>", "integer arithmetic: + - * / %")
+    register("sleep", "sleep <ms>", "wait for the given milliseconds")
+    register("keys", "keys", "show key names until Esc is pressed")
+    register("reboot", "reboot", "restart the machine")
+    register("halt", "halt", "stop the processor")
+}
+
+
+fn out(s string) {
+    sys.Write(s)
+}
+
+fn outln(s string) {
+    sys.Println(s)
+}
+
+fn colored(color int, s string) {
+    var* fg = sys.Foreground()
+    sys.SetColor(color, sys.Background())
+    out(s)
+    sys.SetColor(fg, sys.Background())
+}
+
+fn lineString(from int) string {
+    var* s = ""
+    for i in from..len(line) {
+        s = s + string(char(line[i]))
+    }
+    return s
+}
+
+fn syncScroll() {
+    var* now = sys.Scrolls()
+    startY = startY - (now - lastScrolls)
+    lastScrolls = now
+}
+
+fn placeCursor() {
+    var* cols = sys.Cols()
+    var* offset = len(Prompt) + pos
+    sys.SetCursor(offset % cols, startY + offset / cols)
+    sys.ShowCursor(true)
+}
+
+fn redrawFrom(from int) {
+    var* cols = sys.Cols()
+    var* offset = len(Prompt) + from
+    sys.SetCursor(offset % cols, startY + offset / cols)
+    sys.Draw(lineString(from))
+    if sys.CursorX() >= cols {
+        sys.Draw("\n")
+    }
+    syncScroll()
+    sys.ClearToEnd()
+    placeCursor()
+}
+
+fn showPrompt() {
+    if sys.CursorX() != 0 {
+        sys.Draw("\n")
+    }
+    sys.ShowCursor(false)
+    lastScrolls = sys.Scrolls()
+    startY = sys.CursorY()
+    var* fg = sys.Foreground()
+    sys.SetColor(sys.Green, sys.Background())
+    sys.Draw(Prompt)
+    sys.SetColor(fg, sys.Background())
+    syncScroll()
+    line = []
+    pos = 0
+    placeCursor()
+}
+
+fn setLine(s string) {
+    line = []
+    for i in 0..len(s) {
+        line = append(line, int(s[i]))
+    }
+    pos = len(line)
+    redrawFrom(0)
+}
+
+fn insertChar(ch int) {
+    line = append(line, 0)
+    var* i = len(line) - 1
+    while i > pos {
+        line[i] = line[i - 1]
+        i--
+    }
+    line[pos] = ch
+    pos++
+    redrawFrom(pos - 1)
+}
+
+fn deleteAt(at int) {
+    if at < 0 || at >= len(line) {
+        return
+    }
+    for i in at..len(line) - 1 {
+        line[i] = line[i + 1]
+    }
+    line = line[:len(line) - 1]
+    if pos > at {
+        pos--
+    }
+    redrawFrom(at)
+}
+
+fn historyMove(delta int) {
+    if len(history) == 0 {
+        return
+    }
+    if histIndex == len(history) {
+        draft = lineString(0)
+    }
+    var* next = histIndex + delta
+    if next < 0 || next > len(history) {
+        return
+    }
+    histIndex = next
+    if histIndex == len(history) {
+        setLine(draft)
+    } else {
+        setLine(history[histIndex])
+    }
+}
+
+fn remember(cmd string) {
+    if len(history) > 0 && history[len(history) - 1] == cmd {
+        return
+    }
+    history = append(history, cmd)
+    if len(history) > HistoryMax {
+        history = history[1:]
+    }
+}
+
+fn hasPrefix(s string, p string) bool {
+    return len(s) >= len(p) && s[:len(p)] == p
+}
+
+fn complete() {
+    for i in 0..pos {
+        if line[i] == ' ' {
+            return
+        }
+    }
+    var* prefix = ""
+    for i in 0..pos {
+        prefix = prefix + string(char(line[i]))
+    }
+    var* matches []string = []
+    for c in commands {
+        if hasPrefix(c.Name, prefix) {
+            matches = append(matches, c.Name)
+        }
+    }
+    if len(matches) == 0 {
+        return
+    }
+    if len(matches) == 1 {
+        setLine(matches[0] + " " + lineString(pos))
+        pos = len(matches[0]) + 1
+        placeCursor()
+        return
+    }
+    var* common = matches[0]
+    for m in matches {
+        var* n = 0
+        while n < len(common) && n < len(m) && common[n] == m[n] {
+            n++
+        }
+        common = common[:n]
+    }
+    if len(common) > len(prefix) {
+        setLine(common + lineString(pos))
+        pos = len(common)
+        placeCursor()
+        return
+    }
+    var* saved = lineString(0)
+    var* savedPos = pos
+    sys.ShowCursor(false)
+    var* offset = len(Prompt) + len(line)
+    sys.SetCursor(offset % sys.Cols(), startY + offset / sys.Cols())
+    out("\n")
+    for m in matches {
+        out(m + "  ")
+    }
+    showPrompt()
+    setLine(saved)
+    pos = savedPos
+    placeCursor()
+}
+
+fn split(s string) []string {
+    var* parts []string = []
+    var* cur = ""
+    for i in 0..len(s) {
+        var* ch = s[i]
+        if ch == ' ' || ch == '\t' {
+            if len(cur) > 0 {
+                parts = append(parts, cur)
+                cur = ""
+            }
+        } else {
+            cur = cur + string(ch)
+        }
+    }
+    if len(cur) > 0 {
+        parts = append(parts, cur)
+    }
+    return parts
+}
+
+fn join(words []string) string {
+    var* s = ""
+    for i in 0..len(words) {
+        if i > 0 {
+            s = s + " "
+        }
+        s = s + words[i]
+    }
+    return s
+}
+
+fn parseInt(s string) (int64, bool) {
+    if len(s) == 0 {
+        return 0, false
+    }
+    var* i = 0
+    var* neg = false
+    if s[0] == '-' || s[0] == '+' {
+        neg = s[0] == '-'
+        i = 1
+    }
+    if i >= len(s) {
+        return 0, false
+    }
+    var* v int64 = 0
+    while i < len(s) {
+        var* ch = s[i]
+        if ch < '0' || ch > '9' {
+            return 0, false
+        }
+        v = v * 10 + int64(int(ch) - '0')
+        if v > 1000000000000000000 {
+            return 0, false
+        }
+        i++
+    }
+    if neg {
+        v = -v
+    }
+    return v, true
+}
+
+fn pad2(v int64) string {
+    if v < 10 {
+        return "0" + v
+    }
+    return "" + v
+}
+
+fn duration(ms int64) string {
+    var* s = ms / 1000
+    var* d = s / 86400
+    var* h = (s / 3600) % 24
+    var* m = (s / 60) % 60
+    var* r = pad2(h) + ":" + pad2(m) + ":" + pad2(s % 60)
+    if d > 0 {
+        r = "" + d + "d " + r
+    }
+    return r
+}
+
+fn findCommand(name string) int {
+    for i in 0..len(commands) {
+        if commands[i].Name == name {
+            return i
+        }
+    }
+    return -1
+}
+
+fn cmdHelp(args []string) {
+    if len(args) > 1 {
+        var* i = findCommand(args[1])
+        if i < 0 {
+            outln("help: unknown command '" + args[1] + "'")
+            return
+        }
+        outln("usage: " + commands[i].Usage)
+        outln("  " + commands[i].Help)
+        return
+    }
+    outln("commands:")
+    for c in commands {
+        var* name = c.Usage
+        while len(name) < 20 {
+            name = name + " "
+        }
+        colored(sys.Cyan, "  " + name)
+        outln(c.Help)
+    }
+    outln("keys: Left/Right Home/End Delete Backspace, Up/Down history, Tab completes,")
+    outln("      Ctrl+A/E start/end, Ctrl+U clear line, Ctrl+C cancel, Ctrl+L clear screen")
+}
+
+fn cmdAbout() {
+    colored(sys.Cyan, "PGT OS " + version)
+    outln(" - a kernel written in PGT")
+    if sys.Ready() {
+        outln("display: " + sys.FramebufferWidth() + "x" + sys.FramebufferHeight() + ", console " + sys.Cols() + "x" + sys.TextRows())
+    }
+    outln("cpu: " + sys.Vendor())
+    outln("memory: " + (sys.UsableBytes() / 1048576) + " MiB usable")
+    outln("uptime: " + duration(sys.UptimeMs()))
+}
+
+fn cmdDate() {
+    var* t = sys.Now()
+    outln(sys.Date(t) + " " + sys.Clock(t))
+}
+
+fn cmdMem() {
+    var* total = sys.UsableBytes()
+    outln("usable: " + (total / 1048576) + " MiB (" + (total / 4096) + " frames of 4 KiB)")
+    outln("allocated frames: " + sys.Allocated())
+    outln("hhdm offset: " + sys.Hex(sys.HhdmOffset()))
+}
+
+fn cmdMemmap() {
+    var* count = sys.MemmapCount()
+    for i in 0..count {
+        outln(sys.Hex(sys.MemmapBase(i)) + " +" + sys.Hex(sys.MemmapLength(i)) + " " + sys.MemmapTypeName(sys.MemmapType(i)))
+    }
+}
+
+fn cmdCpu() {
+    outln("vendor: " + sys.Vendor())
+    var* brand = sys.Brand()
+    if len(brand) > 0 {
+        outln("model:  " + brand)
+    }
+    var* a, _, _, _ = sys.Cpuid(1, 0)
+    var* family = (a >> 8) & 15
+    var* model = (a >> 4) & 15
+    if family == 15 {
+        family = family + ((a >> 20) & 0xFF)
+    }
+    if family == 6 || family >= 15 {
+        model = model | (((a >> 16) & 15) << 4)
+    }
+    outln("family " + family + ", model " + model + ", stepping " + (a & 15))
+}
+
+fn cmdIrq() {
+    outln("interrupts: " + sys.IrqCount())
+    outln("timer ticks: " + sys.Ticks() + " at " + sys.TickHz() + " Hz")
+    outln("breakpoints: " + sys.Breakpoints())
+    outln("keyboard: last scancode " + sys.Hex(uint64(sys.LastScancode())) + ", dropped keys " + sys.Dropped())
+}
+
+fn colorByName(name string) int {
+    switch name {
+        case "white" { return sys.White }
+        case "gray" { return sys.Gray }
+        case "red" { return sys.Red }
+        case "green" { return sys.Green }
+        case "blue" { return sys.Blue }
+        case "yellow" { return sys.Yellow }
+        case "cyan" { return sys.Cyan }
+        case "magenta" { return sys.Magenta }
+    }
+    return -1
+}
+
+fn cmdColor(args []string) {
+    if len(args) < 2 {
+        outln("colors: white gray red green blue yellow cyan magenta")
+        return
+    }
+    var* c = colorByName(args[1])
+    if c < 0 {
+        outln("color: unknown color '" + args[1] + "'")
+        return
+    }
+    textColor = c
+    sys.SetColor(textColor, sys.Background())
+}
+
+fn cmdHistory() {
+    for i in 0..len(history) {
+        outln("  " + (i + 1) + "  " + history[i])
+    }
+}
+
+fn cmdCalc(args []string) {
+    if len(args) != 4 {
+        outln("usage: calc <a> <op> <b>")
+        return
+    }
+    var* a, okA = parseInt(args[1])
+    var* b, okB = parseInt(args[3])
+    if !okA || !okB {
+        outln("calc: not a number")
+        return
+    }
+    var* op = args[2]
+    if (op == "/" || op == "%") && b == 0 {
+        outln("calc: division by zero")
+        return
+    }
+    switch op {
+        case "+" { outln("" + (a + b)) }
+        case "-" { outln("" + (a - b)) }
+        case "*" { outln("" + (a * b)) }
+        case "/" { outln("" + (a / b)) }
+        case "%" { outln("" + (a % b)) }
+        default { outln("calc: unknown operator '" + op + "'") }
+    }
+}
+
+fn cmdSleep(args []string) {
+    if len(args) < 2 {
+        outln("usage: sleep <ms>")
+        return
+    }
+    var* ms, ok = parseInt(args[1])
+    if !ok || ms < 0 {
+        outln("sleep: bad duration")
+        return
+    }
+    var* until = sys.UptimeMs() + ms
+    sys.Interrupted()
+    while sys.UptimeMs() < until {
+        if sys.Interrupted() {
+            sys.Flush()
+            outln("^C")
+            return
+        }
+        updateStatus()
+        sys.Wait()
+    }
+}
+
+fn cmdKeys() {
+    outln("press keys, Esc to stop")
+    sys.ShowCursor(false)
+    while true {
+        var* key = sys.ReadKey()
+        if key < 0 {
+            updateStatus()
+            sys.Wait()
+            continue
+        }
+        if key == 27 {
+            break
+        }
+        outln("key " + key + " = " + sys.KeyName(key) + "  scancode " + sys.Hex(uint64(sys.LastScancode())))
+    }
+}
+
+fn cmdHalt() {
+    outln("system halted")
+    updateStatus()
+    sys.Halt()
+}
+
+fn execute(cmd string) {
+    var* args = split(cmd)
+    if len(args) == 0 {
+        return
+    }
+    switch args[0] {
+        case "help" { cmdHelp(args) }
+        case "clear" { sys.Clear() }
+        case "echo" { outln(join(args[1:])) }
+        case "about" { cmdAbout() }
+        case "uptime" { outln("up " + duration(sys.UptimeMs()) + " (" + sys.Ticks() + " ticks)") }
+        case "date", "time" { cmdDate() }
+        case "mem" { cmdMem() }
+        case "memmap" { cmdMemmap() }
+        case "cpu" { cmdCpu() }
+        case "irq" { cmdIrq() }
+        case "color" { cmdColor(args) }
+        case "history" { cmdHistory() }
+        case "calc" { cmdCalc(args) }
+        case "sleep" { cmdSleep(args) }
+        case "keys" { cmdKeys() }
+        case "reboot" {
+            outln("rebooting...")
+            sys.Reboot()
+        }
+        case "halt" { cmdHalt() }
+        default {
+            colored(sys.Red, args[0])
+            outln(": command not found, type 'help'")
+        }
+    }
+}
+
+fn locks() int {
+    var* m = 0
+    if sys.CapsLock() {
+        m = m | 1
+    }
+    if sys.NumLock() {
+        m = m | 2
+    }
+    if sys.ScrollLock() {
+        m = m | 4
+    }
+    return m
+}
+
+fn updateStatus() {
+    if !sys.Ready() {
+        return
+    }
+    var* sec = sys.UptimeMs() / 1000
+    var* lk = locks()
+    var* phase = ((sys.Ticks() - lastKeyTick) / 50) % 2 == 0
+    sys.BlinkCursor(phase)
+    if sec == lastStatusSecond && lk == lastLocks {
+        return
+    }
+    lastStatusSecond = sec
+    lastLocks = lk
+    var* t = sys.Now()
+    var* left = " PGT OS " + version + "  |  " + sys.Date(t) + " " + sys.Clock(t) + "  |  up " + duration(sys.UptimeMs())
+    var* right = ""
+    if (lk & 1) != 0 {
+        right = right + " CAPS"
+    }
+    if (lk & 2) != 0 {
+        right = right + " NUM"
+    }
+    if (lk & 4) != 0 {
+        right = right + " SCRL"
+    }
+    right = right + " "
+    var* cols = sys.Cols()
+    var* bar = left
+    while len(bar) + len(right) < cols {
+        bar = bar + " "
+    }
+    bar = bar + right
+    var* fg = sys.Foreground()
+    var* bg = sys.Background()
+    sys.SetColor(sys.White, sys.Navy)
+    sys.WriteAt(0, sys.Rows() - 1, bar)
+    sys.SetColor(fg, bg)
+    sys.BlinkCursor(phase)
+}
+
+fn submit() {
+    var* cmd = lineString(0)
+    pos = len(line)
+    placeCursor()
+    sys.ShowCursor(false)
+    sys.Draw("\n")
+    sys.LogLn(Prompt + cmd)
+    var* words = split(cmd)
+    if len(words) > 0 {
+        remember(join(words))
+    }
+    histIndex = len(history)
+    draft = ""
+    execute(cmd)
+    showPrompt()
+}
+
+fn handleKey(key int) {
+    lastKeyTick = sys.Ticks()
+    switch key {
+        case 10, 13 { submit() }
+        case 8 {
+            if pos > 0 {
+                deleteAt(pos - 1)
+            }
+        }
+        case 9 { complete() }
+        case 1 {
+            pos = 0
+            placeCursor()
+        }
+        case 5 {
+            pos = len(line)
+            placeCursor()
+        }
+        case 3 {
+            pos = len(line)
+            placeCursor()
+            sys.ShowCursor(false)
+            sys.Draw("^C\n")
+            histIndex = len(history)
+            showPrompt()
+        }
+        case 12 {
+            var* saved = lineString(0)
+            var* savedPos = pos
+            sys.Clear()
+            showPrompt()
+            setLine(saved)
+            pos = savedPos
+            placeCursor()
+        }
+        case 21 {
+            line = []
+            pos = 0
+            redrawFrom(0)
+        }
+        case sys.KeyLeft {
+            if pos > 0 {
+                pos--
+                placeCursor()
+            }
+        }
+        case sys.KeyRight {
+            if pos < len(line) {
+                pos++
+                placeCursor()
+            }
+        }
+        case sys.KeyHome {
+            pos = 0
+            placeCursor()
+        }
+        case sys.KeyEnd {
+            pos = len(line)
+            placeCursor()
+        }
+        case sys.KeyDelete { deleteAt(pos) }
+        case sys.KeyUp { historyMove(-1) }
+        case sys.KeyDown { historyMove(1) }
+        case sys.KeyCtrlAltDel {
+            out("\nCtrl+Alt+Del: rebooting...\n")
+            sys.Reboot()
+        }
+        default {
+            if key >= 32 && key < 127 && len(Prompt) + len(line) < sys.Cols() * 4 {
+                insertChar(key)
+            }
+        }
+    }
+}
+
+fn main() {
+    setup()
+    textColor = sys.Foreground()
+    sys.ReserveBottom(1)
+    sys.SetCursorColor(sys.White)
+    histIndex = 0
+    updateStatus()
+    outln("type 'help' for the list of commands")
+    showPrompt()
+    while running {
+        var* key = sys.ReadKey()
+        if key >= 0 {
+            handleKey(key)
+            updateStatus()
+            continue
+        }
+        updateStatus()
+        sys.Wait()
+    }
+}

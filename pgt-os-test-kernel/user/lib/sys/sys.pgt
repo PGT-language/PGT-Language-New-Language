@@ -1,0 +1,212 @@
+package sys
+
+#use (
+    "asm"
+    "c"
+)
+
+c {
+    #include <stdint.h>
+
+    int64_t pgt_user_str_addr(const char *s)
+    {
+        return (int64_t)s;
+    }
+}
+
+extern fn pgt_user_str_addr(s string) int64
+
+const (
+    SysExit = iota
+    SysWrite
+    SysReadKey
+    SysWait
+    SysConsoleInfo
+    SysSetCursor
+    SysSetColor
+    SysClear
+    SysClearToEnd
+    SysWriteAt
+    SysShowCursor
+    SysBlinkCursor
+    SysReserveBottom
+    SysSetCursorColor
+    SysTime
+    SysRtc
+    SysMemInfo
+    SysMemmap
+    SysIrqInfo
+    SysKbLocks
+    SysKbInterrupted
+    SysKbFlush
+    SysReboot
+    SysHalt
+    SysLog
+)
+
+fn Call(n int64, a int64, b int64, c int64, d int64) int64 {
+    var* r int64 = 0
+    asm {
+        mov rax, {n}
+        mov rdi, {a}
+        mov rsi, {b}
+        mov rdx, {c}
+        mov r10, {d}
+        syscall
+        mov {r}, rax
+    }
+    return r
+}
+
+fn call0(n int64) int64 {
+    return Call(n, 0, 0, 0, 0)
+}
+
+fn call1(n int64, a int64) int64 {
+    return Call(n, a, 0, 0, 0)
+}
+
+fn call2(n int64, a int64, b int64) int64 {
+    return Call(n, a, b, 0, 0)
+}
+
+fn Exit(code int) {
+    call1(SysExit, int64(code))
+}
+
+fn Write(s string) {
+    call2(SysWrite, pgt_user_str_addr(s), int64(len(s)))
+}
+
+fn Println(s string) {
+    Write(s + "\n")
+}
+
+fn Draw(s string) {
+    Call(SysWrite, pgt_user_str_addr(s), int64(len(s)), 1, 0)
+}
+
+fn Log(s string) {
+    call2(SysLog, pgt_user_str_addr(s), int64(len(s)))
+}
+
+fn LogLn(s string) {
+    Log(s + "\n")
+}
+
+fn ReadKey() int {
+    return int(call0(SysReadKey))
+}
+
+fn Wait() {
+    call0(SysWait)
+}
+
+fn Reboot() {
+    call0(SysReboot)
+}
+
+fn Halt() {
+    call0(SysHalt)
+}
+
+fn UptimeMs() int64 {
+    return call1(SysTime, 0)
+}
+
+fn Ticks() int64 {
+    return call1(SysTime, 1)
+}
+
+fn TickHz() int {
+    return int(call1(SysTime, 2))
+}
+
+fn UsableBytes() uint64 {
+    return uint64(call1(SysMemInfo, 0))
+}
+
+fn Allocated() int {
+    return int(call1(SysMemInfo, 1))
+}
+
+fn HhdmOffset() uint64 {
+    return uint64(call1(SysMemInfo, 2))
+}
+
+fn MemmapCount() int {
+    return int(call2(SysMemmap, -1, 0))
+}
+
+fn MemmapBase(i int) uint64 {
+    return uint64(call2(SysMemmap, int64(i), 0))
+}
+
+fn MemmapLength(i int) uint64 {
+    return uint64(call2(SysMemmap, int64(i), 1))
+}
+
+fn MemmapType(i int) int {
+    return int(call2(SysMemmap, int64(i), 2))
+}
+
+fn MemmapTypeName(t int) string {
+    switch t {
+        case 0 { return "usable" }
+        case 1 { return "reserved" }
+        case 2 { return "acpi reclaimable" }
+        case 3 { return "acpi nvs" }
+        case 4 { return "bad memory" }
+        case 5 { return "bootloader reclaimable" }
+        case 6 { return "kernel and modules" }
+        case 7 { return "framebuffer" }
+    }
+    return "unknown"
+}
+
+fn IrqCount() int {
+    return int(call1(SysIrqInfo, 0))
+}
+
+fn Breakpoints() int {
+    return int(call1(SysIrqInfo, 1))
+}
+
+fn LastScancode() int {
+    return int(call1(SysIrqInfo, 2))
+}
+
+fn Dropped() int {
+    return int(call1(SysIrqInfo, 3))
+}
+
+fn CapsLock() bool {
+    return (call0(SysKbLocks) & 1) != 0
+}
+
+fn NumLock() bool {
+    return (call0(SysKbLocks) & 2) != 0
+}
+
+fn ScrollLock() bool {
+    return (call0(SysKbLocks) & 4) != 0
+}
+
+fn Interrupted() bool {
+    return call0(SysKbInterrupted) != 0
+}
+
+fn Flush() {
+    call0(SysKbFlush)
+}
+
+fn Hex(v uint64) string {
+    var* digits = "0123456789abcdef"
+    var* out = ""
+    var* shift = 60
+    while shift >= 0 {
+        out = out + string(digits[int((v >> uint64(shift)) & 15)])
+        shift -= 4
+    }
+    return "0x" + out
+}

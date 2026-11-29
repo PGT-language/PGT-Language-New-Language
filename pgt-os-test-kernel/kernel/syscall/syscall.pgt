@@ -57,13 +57,15 @@ fn userBuffer(ptr int64, n int64) bool {
     return n >= 0 && uint64(n) <= MaxBuffer && vmm.IsUserRange(uint64(ptr), uint64(n))
 }
 
-fn writeUser(ptr int64, n int64, toConsole bool) int64 {
+fn writeUser(ptr int64, n int64, toSerial bool, toConsole bool) int64 {
     if !userBuffer(ptr, n) {
         return -1
     }
     for i in 0..int(n) {
         var* b = int(mem.Peek8(uint64(ptr) + uint64(i)))
-        serial.WriteByte(b)
+        if toSerial {
+            serial.WriteByte(b)
+        }
         if toConsole {
             console.PutChar(b)
         }
@@ -181,8 +183,8 @@ fn Dispatch(n int64, a int64, b int64, c int64, d int64, e int64) int64 {
             onExit(a)
             return 0
         }
-        case Write { return writeUser(a, b, true) }
-        case Log { return writeUser(a, b, false) }
+        case Write { return writeUser(a, b, c == 0, true) }
+        case Log { return writeUser(a, b, true, false) }
         case ReadKey { return int64(keyboard.Read()) }
         case Wait { return wait() }
         case ConsoleInfo { return consoleInfo(a) }

@@ -1,11 +1,13 @@
 set -eu
 cd "$(dirname "$0")"
-PGT="${PGT:-../build/pgt}"
+PGT="$(realpath "${PGT:-../build/pgt}")"
 LIMINE_DIR="${LIMINE_DIR:-/usr/share/limine}"
 timeout 110 "$PGT" build kernel --freestanding -o os.elf
+(cd user && timeout 110 "$PGT" build shell -o ../shell.elf)
 rm -rf iso
 mkdir -p iso/boot/limine iso/EFI/BOOT
 cp os.elf iso/boot/os.elf
+cp shell.elf iso/boot/shell.elf
 cp limine.conf iso/boot/limine/limine.conf
 cp "$LIMINE_DIR/limine-bios.sys" "$LIMINE_DIR/limine-bios-cd.bin" "$LIMINE_DIR/limine-uefi-cd.bin" iso/boot/limine/
 cp "$LIMINE_DIR/BOOTX64.EFI" iso/EFI/BOOT/

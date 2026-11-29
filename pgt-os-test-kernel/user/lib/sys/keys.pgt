@@ -1,0 +1,58 @@
+package sys
+
+const (
+    KeyUp = 256 + iota
+    KeyDown
+    KeyLeft
+    KeyRight
+    KeyHome
+    KeyEnd
+    KeyPageUp
+    KeyPageDown
+    KeyInsert
+    KeyDelete
+    KeyF1
+    KeyF2
+    KeyF3
+    KeyF4
+    KeyF5
+    KeyF6
+    KeyF7
+    KeyF8
+    KeyF9
+    KeyF10
+    KeyF11
+    KeyF12
+    KeyCtrlAltDel
+)
+
+fn KeyName(key int) string {
+    switch key {
+        case KeyUp { return "Up" }
+        case KeyDown { return "Down" }
+        case KeyLeft { return "Left" }
+        case KeyRight { return "Right" }
+        case KeyHome { return "Home" }
+        case KeyEnd { return "End" }
+        case KeyPageUp { return "PageUp" }
+        case KeyPageDown { return "PageDown" }
+        case KeyInsert { return "Insert" }
+        case KeyDelete { return "Delete" }
+        case KeyCtrlAltDel { return "Ctrl+Alt+Del" }
+        case 8 { return "Backspace" }
+        case 9 { return "Tab" }
+        case 10 { return "Enter" }
+        case 27 { return "Esc" }
+        case 32 { return "Space" }
+    }
+    if key >= KeyF1 && key <= KeyF12 {
+        return "F" + (key - KeyF1 + 1)
+    }
+    if key >= 1 && key <= 26 {
+        return "Ctrl+" + string(char(key + 'A' - 1))
+    }
+    if key > 32 && key < 127 {
+        return string(char(key))
+    }
+    return "?"
+}

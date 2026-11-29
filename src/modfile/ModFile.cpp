@@ -150,8 +150,8 @@ ModFile parseModFile(const std::filesystem::path& path) {
                 fail("expected a value after '" + t.text + "'", toks[i]);
             std::string value = toks[i++].text;
             if (t.text == "target") {
-                if (value != "kernel" && value != "hosted")
-                    fail("unknown target '" + value + "' (expected 'kernel' or 'hosted')", toks[i - 1]);
+                if (value != "kernel" && value != "user" && value != "hosted")
+                    fail("unknown target '" + value + "' (expected 'kernel', 'user' or 'hosted')", toks[i - 1]);
                 mod.target = value;
             } else if (t.text == "entry") {
                 mod.entry = value;
