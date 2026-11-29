@@ -1,6 +1,9 @@
 package main
 
-#use "pgt-os-user/lib/sys"
+#use (
+    "pgt-os-user/lib/sys"
+    "asm"
+)
 
 const Prompt = "pgt> "
 const HistoryMax = 32
@@ -46,6 +49,8 @@ fn setup() {
     register("calc", "calc <a> <op> <b>", "integer arithmetic: + - * / %")
     register("sleep", "sleep <ms>", "wait for the given milliseconds")
     register("keys", "keys", "show key names until Esc is pressed")
+    register("crash", "crash <kmem|cli|sysptr>", "try to break out of ring 3")
+    register("exit", "exit [code]", "end the shell; the kernel starts a new one")
     register("reboot", "reboot", "restart the machine")
     register("halt", "halt", "stop the processor")
 }
@@ -508,6 +513,49 @@ fn cmdKeys() {
     }
 }
 
+fn cmdCrash(args []string) {
+    if len(args) < 2 {
+        sys.Println("usage: crash <kmem|cli|sysptr>")
+        return
+    }
+    switch args[1] {
+        case "kmem" {
+            sys.Println("reading kernel memory at 0xffffffff80000000...")
+            var* v uint64 = 0
+            asm {
+                mov rax, 0xffffffff80000000
+                mov rax, [rax]
+                mov {v}, rax
+            }
+            sys.Println("read " + sys.Hex(v) + ": protection is broken")
+        }
+        case "cli" {
+            sys.Println("executing cli in ring 3...")
+            asm {
+                cli
+            }
+            sys.Println("cli succeeded: protection is broken")
+        }
+        case "sysptr" {
+            var* r = sys.Call(sys.SysWrite, 0x7000000000, 16, 0, 0)
+            var* k = sys.Call(sys.SysWrite, -2147483648, 16, 0, 0)
+            sys.Println("write with an unmapped pointer returned " + r + ", with a kernel pointer " + k)
+        }
+        default { sys.Println("crash: unknown test '" + args[1] + "'") }
+    }
+}
+
+fn cmdExit(args []string) {
+    var* code int64 = 0
+    if len(args) > 1 {
+        var* v, ok = parseInt(args[1])
+        if ok {
+            code = v
+        }
+    }
+    sys.Exit(int(code))
+}
+
 fn cmdHalt() {
     outln("system halted")
     updateStatus()
@@ -540,6 +588,8 @@ fn execute(cmd string) {
             sys.Reboot()
         }
         case "halt" { cmdHalt() }
+        case "crash" { cmdCrash(args) }
+        case "exit" { cmdExit(args) }
         default {
             colored(sys.Red, args[0])
             outln(": command not found, type 'help'")

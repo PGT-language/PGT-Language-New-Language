@@ -85,6 +85,40 @@ fn MapUser(virt uint64, writable bool) uint64 {
     return frame
 }
 
+fn userEntry(virt uint64) uint64 {
+    var* table = cpu.ReadCR3() & AddrMask
+    var* level = 3
+    while level >= 0 {
+        var* entry = mem.Peek64(pmm.Virt(table) + index(virt, level) * 8)
+        if (entry & Present) == 0 || (entry & User) == 0 {
+            return 0
+        }
+        if level == 0 {
+            return entry
+        }
+        table = entry & AddrMask
+        level--
+    }
+    return 0
+}
+
+fn UserMapped(addr uint64, size uint64) bool {
+    if !IsUserRange(addr, size) {
+        return false
+    }
+    if size == 0 {
+        return true
+    }
+    var* page = addr & AddrMask
+    while page < addr + size {
+        if userEntry(page) == 0 {
+            return false
+        }
+        page += 4096
+    }
+    return true
+}
+
 fn Translate(virt uint64) uint64 {
     var* table = cpu.ReadCR3() & AddrMask
     var* level = 3

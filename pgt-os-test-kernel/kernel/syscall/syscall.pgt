@@ -54,7 +54,7 @@ fn SetExitHandler(h fn(int64)) {
 }
 
 fn userBuffer(ptr int64, n int64) bool {
-    return n >= 0 && uint64(n) <= MaxBuffer && vmm.IsUserRange(uint64(ptr), uint64(n))
+    return n >= 0 && uint64(n) <= MaxBuffer && vmm.UserMapped(uint64(ptr), uint64(n))
 }
 
 fn writeUser(ptr int64, n int64, toSerial bool, toConsole bool) int64 {
