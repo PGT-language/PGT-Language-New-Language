@@ -5,12 +5,14 @@ package console
 const Black = 0x000000
 const White = 0xFFFFFF
 const Gray = 0xAAAAAA
+const DarkGray = 0x555555
 const Red = 0xFF5555
 const Green = 0x55FF55
 const Blue = 0x5555FF
 const Yellow = 0xFFFF55
 const Cyan = 0x55FFFF
 const Magenta = 0xFF55FF
+const Navy = 0x1A2A4A
 
 var* conReady = false
 var* conBase uint64 = 0
@@ -19,10 +21,20 @@ var* conWidth = 0
 var* conHeight = 0
 var* conCols = 0
 var* conRows = 0
+var* conTextRows = 0
 var* conX = 0
 var* conY = 0
 var* conFg = 0xAAAAAA
 var* conBg = 0
+var* conScrolls = 0
+var* cellCh = make([]int, 0)
+var* cellFg = make([]int, 0)
+var* cellBg = make([]int, 0)
+var* curVisible = false
+var* curDrawn = false
+var* curX = 0
+var* curY = 0
+var* curColor = 0xFFFFFF
 
 fn Init() bool {
     if !limine.FramebufferAvailable() {
@@ -37,8 +49,10 @@ fn Init() bool {
     conHeight = limine.FramebufferHeight()
     conCols = conWidth / 8
     conRows = conHeight / 16
-    conX = 0
-    conY = 0
+    conTextRows = conRows
+    cellCh = make([]int, conCols * conRows)
+    cellFg = make([]int, conCols * conRows)
+    cellBg = make([]int, conCols * conRows)
     conReady = true
     Clear()
     return true
@@ -56,6 +70,10 @@ fn Rows() int {
     return conRows
 }
 
+fn TextRows() int {
+    return conTextRows
+}
+
 fn Width() int {
     return conWidth
 }
@@ -64,38 +82,172 @@ fn Height() int {
     return conHeight
 }
 
+fn Scrolls() int {
+    return conScrolls
+}
+
+fn Foreground() int {
+    return conFg
+}
+
+fn Background() int {
+    return conBg
+}
+
+fn ReserveBottom(lines int) {
+    if !conReady || lines < 0 || lines >= conRows {
+        return
+    }
+    conTextRows = conRows - lines
+    if conY >= conTextRows {
+        conY = conTextRows - 1
+    }
+}
+
 fn SetColor(fg int, bg int) {
     conFg = fg
     conBg = bg
 }
 
 fn SetCursor(col int, row int) {
+    eraseCursor()
     conX = col
     conY = row
+}
+
+fn drawCell(col int, row int) {
+    var* i = row * conCols + col
+    var* ch = cellCh[i]
+    if ch == 0 {
+        ch = 32
+    }
+    pgt_fb_glyph(conBase, conPitch, col * 8, row * 16, ch, cellFg[i], cellBg[i])
+}
+
+fn setCell(col int, row int, ch int, fg int, bg int) {
+    if col < 0 || row < 0 || col >= conCols || row >= conRows {
+        return
+    }
+    var* i = row * conCols + col
+    cellCh[i] = ch
+    cellFg[i] = fg
+    cellBg[i] = bg
+    pgt_fb_glyph(conBase, conPitch, col * 8, row * 16, ch, fg, bg)
+}
+
+fn eraseCursor() {
+    if curDrawn {
+        curDrawn = false
+        if curX < conCols && curY < conRows {
+            drawCell(curX, curY)
+        }
+    }
+}
+
+fn drawCursor() {
+    var* x = conX
+    if x >= conCols {
+        x = conCols - 1
+    }
+    curX = x
+    curY = conY
+    curDrawn = true
+    pgt_fb_fill(conBase, conPitch, x * 8, conY * 16 + 13, 8, 2, curColor)
+}
+
+fn ShowCursor(on bool) {
+    curVisible = on
+    if !conReady {
+        return
+    }
+    eraseCursor()
+    if on {
+        drawCursor()
+    }
+}
+
+fn BlinkCursor(phase bool) {
+    if !conReady || !curVisible {
+        return
+    }
+    eraseCursor()
+    if phase {
+        drawCursor()
+    }
+}
+
+fn SetCursorColor(color int) {
+    curColor = color
+}
+
+fn clearRows(from int, to int) {
+    for row in from..to {
+        for col in 0..conCols {
+            var* i = row * conCols + col
+            cellCh[i] = 32
+            cellFg[i] = conFg
+            cellBg[i] = conBg
+        }
+    }
+    pgt_fb_fill(conBase, conPitch, 0, from * 16, conWidth, (to - from) * 16, conBg)
 }
 
 fn Clear() {
     if !conReady {
         return
     }
-    pgt_fb_fill(conBase, conPitch, 0, 0, conWidth, conHeight, conBg)
+    eraseCursor()
+    clearRows(0, conTextRows)
     conX = 0
     conY = 0
+}
+
+fn ClearLine(row int) {
+    if !conReady || row < 0 || row >= conRows {
+        return
+    }
+    eraseCursor()
+    clearRows(row, row + 1)
+}
+
+fn ClearToEnd() {
+    if !conReady {
+        return
+    }
+    eraseCursor()
+    var* row = conY
+    for col in conX..conCols {
+        setCell(col, row, 32, conFg, conBg)
+    }
+    if row + 1 < conTextRows {
+        clearRows(row + 1, conTextRows)
+    }
+}
+
+fn scrollUp() {
+    var* total = conTextRows * conCols
+    var* i = 0
+    while i + conCols < total {
+        cellCh[i] = cellCh[i + conCols]
+        cellFg[i] = cellFg[i + conCols]
+        cellBg[i] = cellBg[i + conCols]
+        i++
+    }
+    pgt_fb_scroll(conBase, conPitch, conTextRows * 16, 16, conBg)
+    clearRows(conTextRows - 1, conTextRows)
+    conScrolls++
 }
 
 fn consoleNewline() {
     conX = 0
     conY++
-    if conY >= conRows {
-        pgt_fb_scroll(conBase, conPitch, conRows * 16, 16, conBg)
-        conY = conRows - 1
+    if conY >= conTextRows {
+        scrollUp()
+        conY = conTextRows - 1
     }
 }
 
-fn PutChar(c int) {
-    if !conReady {
-        return
-    }
+fn putRaw(c int) {
     if c == 10 {
         consoleNewline()
         return
@@ -107,34 +259,55 @@ fn PutChar(c int) {
     if c == 8 {
         if conX > 0 {
             conX--
-            pgt_fb_glyph(conBase, conPitch, conX * 8, conY * 16, 32, conFg, conBg)
+            setCell(conX, conY, 32, conFg, conBg)
         }
         return
     }
     if c == 9 {
         var* next = (conX / 4 + 1) * 4
-        while conX < next {
-            PutChar(32)
+        while conX < next && conX < conCols {
+            putRaw(32)
         }
         return
     }
     if conX >= conCols {
         consoleNewline()
     }
-    pgt_fb_glyph(conBase, conPitch, conX * 8, conY * 16, c, conFg, conBg)
+    setCell(conX, conY, c, conFg, conBg)
     conX++
 }
 
+fn PutChar(c int) {
+    if !conReady {
+        return
+    }
+    eraseCursor()
+    putRaw(c)
+}
+
 fn Write(s string) {
+    if !conReady {
+        return
+    }
+    eraseCursor()
     for i in 0..len(s) {
-        PutChar(int(s[i]))
+        putRaw(int(s[i]))
     }
 }
 
 fn WriteAt(col int, row int, s string) {
-    conX = col
-    conY = row
-    Write(s)
+    if !conReady {
+        return
+    }
+    eraseCursor()
+    var* x = col
+    for i in 0..len(s) {
+        if x >= conCols {
+            return
+        }
+        setCell(x, row, int(s[i]), conFg, conBg)
+        x++
+    }
 }
 
 fn FillRect(x int, y int, w int, h int, color int) {

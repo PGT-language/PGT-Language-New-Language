@@ -123,3 +123,75 @@ fn Invlpg(addr uint64) {
         invlpg [rax]
     }
 }
+
+fn Cpuid(leaf uint64, sub uint64) (int, int, int, int) {
+    var* a = 0
+    var* b = 0
+    var* c = 0
+    var* d = 0
+    asm {
+        mov rax, {leaf}
+        mov rcx, {sub}
+        cpuid
+        mov {a}, eax
+        mov {b}, ebx
+        mov {c}, ecx
+        mov {d}, edx
+    }
+    return a, b, c, d
+}
+
+fn regChars(r int) string {
+    var* out = ""
+    for i in 0..4 {
+        var* ch = (r >> (i * 8)) & 0xFF
+        if ch != 0 {
+            out = out + string(char(ch))
+        }
+    }
+    return out
+}
+
+fn Vendor() string {
+    var* _, b, c, d = Cpuid(0, 0)
+    return regChars(b) + regChars(d) + regChars(c)
+}
+
+fn Brand() string {
+    var* maxExt, _, _, _ = Cpuid(0x80000000, 0)
+    if uint64(maxExt) & 0xFFFFFFFF < 0x80000004 {
+        return ""
+    }
+    var* out = ""
+    for leaf in 0..3 {
+        var* a, b, c, d = Cpuid(0x80000002 + uint64(leaf), 0)
+        out = out + regChars(a) + regChars(b) + regChars(c) + regChars(d)
+    }
+    var* start = 0
+    while start < len(out) && out[start] == ' ' {
+        start++
+    }
+    return out[start:]
+}
+
+fn Reboot() {
+    Cli()
+    var* guard = 0
+    while guard < 100000 {
+        var* status = 0
+        asm {
+            xor eax, eax
+            in al, 0x64
+            mov {status}, eax
+        }
+        if (status & 2) == 0 {
+            break
+        }
+        guard++
+    }
+    asm {
+        mov al, 0xFE
+        out 0x64, al
+    }
+    Halt()
+}

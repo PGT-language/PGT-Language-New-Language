@@ -31,42 +31,319 @@ c {
 
 extern fn pgt_scancode_ascii(code int, shift int) int
 
-var* kbShift = false
-var* kbBuf = make([]int, 64)
+const (
+    KeyUp = 256 + iota
+    KeyDown
+    KeyLeft
+    KeyRight
+    KeyHome
+    KeyEnd
+    KeyPageUp
+    KeyPageDown
+    KeyInsert
+    KeyDelete
+    KeyF1
+    KeyF2
+    KeyF3
+    KeyF4
+    KeyF5
+    KeyF6
+    KeyF7
+    KeyF8
+    KeyF9
+    KeyF10
+    KeyF11
+    KeyF12
+    KeyCtrlAltDel
+)
+
+const BufSize = 128
+
+var* kbLShift = false
+var* kbRShift = false
+var* kbLCtrl = false
+var* kbRCtrl = false
+var* kbLAlt = false
+var* kbRAlt = false
+var* kbCaps = false
+var* kbNum = false
+var* kbScroll = false
+var* kbExtended = false
+var* kbPauseSkip = 0
+var* kbLedPending = false
+var* kbBuf = make([]int, 128)
 var* kbHead = 0
 var* kbTail = 0
+var* kbDropped = 0
+var* kbLastCode = 0
 
 fn Init() {
+    var* guard = 0
+    while (ports.Inb(0x64) & 1) != 0 && guard < 64 {
+        ports.Inb(0x60)
+        guard++
+    }
     kbHead = 0
     kbTail = 0
+    kbNum = true
+    sendLeds()
     pic.Unmask(1)
 }
 
-fn Irq() {
-    var* code = ports.Inb(0x60)
-    if code == 0x2A || code == 0x36 {
-        kbShift = true
+fn waitInput() bool {
+    var* guard = 0
+    while guard < 100000 {
+        if (ports.Inb(0x64) & 2) == 0 {
+            return true
+        }
+        guard++
+    }
+    return false
+}
+
+fn sendLeds() {
+    var* mask = 0
+    if kbScroll {
+        mask = mask | 1
+    }
+    if kbNum {
+        mask = mask | 2
+    }
+    if kbCaps {
+        mask = mask | 4
+    }
+    if !waitInput() {
         return
     }
-    if code == 0xAA || code == 0xB6 {
-        kbShift = false
+    ports.Outb(0x60, 0xED)
+    if !waitInput() {
         return
     }
-    if code >= 0x80 {
+    ports.Outb(0x60, mask)
+    kbLedPending = true
+}
+
+fn Shift() bool {
+    return kbLShift || kbRShift
+}
+
+fn Ctrl() bool {
+    return kbLCtrl || kbRCtrl
+}
+
+fn Alt() bool {
+    return kbLAlt || kbRAlt
+}
+
+fn CapsLock() bool {
+    return kbCaps
+}
+
+fn NumLock() bool {
+    return kbNum
+}
+
+fn ScrollLock() bool {
+    return kbScroll
+}
+
+fn Dropped() int {
+    return kbDropped
+}
+
+fn LastScancode() int {
+    return kbLastCode
+}
+
+fn push(key int) {
+    var* next = (kbHead + 1) % BufSize
+    if next == kbTail {
+        kbDropped++
         return
+    }
+    kbBuf[kbHead] = key
+    kbHead = next
+}
+
+fn extendedKey(code int) int {
+    switch code {
+        case 0x48 { return KeyUp }
+        case 0x50 { return KeyDown }
+        case 0x4B { return KeyLeft }
+        case 0x4D { return KeyRight }
+        case 0x47 { return KeyHome }
+        case 0x4F { return KeyEnd }
+        case 0x49 { return KeyPageUp }
+        case 0x51 { return KeyPageDown }
+        case 0x52 { return KeyInsert }
+        case 0x53 { return KeyDelete }
+        case 0x1C { return 10 }
+        case 0x35 { return '/' }
+    }
+    return 0
+}
+
+fn keypadKey(code int) int {
+    if kbNum && !Shift() {
+        switch code {
+            case 0x47 { return '7' }
+            case 0x48 { return '8' }
+            case 0x49 { return '9' }
+            case 0x4B { return '4' }
+            case 0x4C { return '5' }
+            case 0x4D { return '6' }
+            case 0x4F { return '1' }
+            case 0x50 { return '2' }
+            case 0x51 { return '3' }
+            case 0x52 { return '0' }
+            case 0x53 { return '.' }
+        }
+    }
+    if code == 0x4C {
+        return 0
+    }
+    return extendedKey(code)
+}
+
+fn functionKey(code int) int {
+    if code >= 0x3B && code <= 0x44 {
+        return KeyF1 + code - 0x3B
+    }
+    if code == 0x57 {
+        return KeyF11
+    }
+    if code == 0x58 {
+        return KeyF12
+    }
+    return 0
+}
+
+fn isLetter(ch int) bool {
+    return (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+}
+
+fn translate(code int) int {
+    if code == 0x4A {
+        return '-'
+    }
+    if code == 0x4E {
+        return '+'
+    }
+    if code >= 0x47 && code <= 0x53 {
+        return keypadKey(code)
+    }
+    var* fk = functionKey(code)
+    if fk != 0 {
+        return fk
     }
     var* shift = 0
-    if kbShift {
+    if Shift() {
         shift = 1
     }
     var* ch = pgt_scancode_ascii(code, shift)
     if ch == 0 {
+        return 0
+    }
+    if kbCaps && isLetter(ch) {
+        ch = pgt_scancode_ascii(code, 1 - shift)
+    }
+    if Ctrl() && isLetter(ch) {
+        if ch >= 'a' {
+            return ch - 'a' + 1
+        }
+        return ch - 'A' + 1
+    }
+    return ch
+}
+
+fn modifier(code int, ext bool, down bool) bool {
+    switch code {
+        case 0x2A {
+            if !ext {
+                kbLShift = down
+            }
+            return true
+        }
+        case 0x36 {
+            if !ext {
+                kbRShift = down
+            }
+            return true
+        }
+        case 0x1D {
+            if ext {
+                kbRCtrl = down
+            } else {
+                kbLCtrl = down
+            }
+            return true
+        }
+        case 0x38 {
+            if ext {
+                kbRAlt = down
+            } else {
+                kbLAlt = down
+            }
+            return true
+        }
+    }
+    return false
+}
+
+fn toggle(code int) bool {
+    switch code {
+        case 0x3A { kbCaps = !kbCaps }
+        case 0x45 { kbNum = !kbNum }
+        case 0x46 { kbScroll = !kbScroll }
+        default { return false }
+    }
+    sendLeds()
+    return true
+}
+
+fn Irq() {
+    var* raw = ports.Inb(0x60)
+    kbLastCode = raw
+    if raw == 0xFA || raw == 0xFE {
+        kbLedPending = false
         return
     }
-    var* next = (kbHead + 1) % 64
-    if next != kbTail {
-        kbBuf[kbHead] = ch
-        kbHead = next
+    if kbPauseSkip > 0 {
+        kbPauseSkip--
+        return
+    }
+    if raw == 0xE1 {
+        kbPauseSkip = 5
+        return
+    }
+    if raw == 0xE0 {
+        kbExtended = true
+        return
+    }
+    var* ext = kbExtended
+    kbExtended = false
+    var* down = raw < 0x80
+    var* code = raw & 0x7F
+    if modifier(code, ext, down) {
+        return
+    }
+    if !down {
+        return
+    }
+    if !ext && toggle(code) {
+        return
+    }
+    var* key = 0
+    if ext {
+        key = extendedKey(code)
+    } else {
+        key = translate(code)
+    }
+    if key == KeyDelete && Ctrl() && Alt() {
+        key = KeyCtrlAltDel
+    }
+    if key != 0 {
+        push(key)
     }
 }
 
@@ -78,7 +355,38 @@ fn Read() int {
     if kbHead == kbTail {
         return -1
     }
-    var* ch = kbBuf[kbTail]
-    kbTail = (kbTail + 1) % 64
-    return ch
+    var* key = kbBuf[kbTail]
+    kbTail = (kbTail + 1) % BufSize
+    return key
+}
+
+fn KeyName(key int) string {
+    switch key {
+        case KeyUp { return "Up" }
+        case KeyDown { return "Down" }
+        case KeyLeft { return "Left" }
+        case KeyRight { return "Right" }
+        case KeyHome { return "Home" }
+        case KeyEnd { return "End" }
+        case KeyPageUp { return "PageUp" }
+        case KeyPageDown { return "PageDown" }
+        case KeyInsert { return "Insert" }
+        case KeyDelete { return "Delete" }
+        case KeyCtrlAltDel { return "Ctrl+Alt+Del" }
+        case 8 { return "Backspace" }
+        case 9 { return "Tab" }
+        case 10 { return "Enter" }
+        case 27 { return "Esc" }
+        case 32 { return "Space" }
+    }
+    if key >= KeyF1 && key <= KeyF12 {
+        return "F" + (key - KeyF1 + 1)
+    }
+    if key >= 1 && key <= 26 {
+        return "Ctrl+" + string(char(key + 'A' - 1))
+    }
+    if key > 32 && key < 127 {
+        return string(char(key))
+    }
+    return "?"
 }

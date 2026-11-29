@@ -1,0 +1,79 @@
+package rtc
+
+#use "pgt-os-test-kernel/ports"
+
+struct Time {
+    Year int
+    Month int
+    Day int
+    Hour int
+    Minute int
+    Second int
+}
+
+fn read(reg int) int {
+    ports.Outb(0x70, reg)
+    return ports.Inb(0x71)
+}
+
+fn updating() bool {
+    return (read(0x0A) & 0x80) != 0
+}
+
+fn fromBcd(v int) int {
+    return (v & 0x0F) + (v >> 4) * 10
+}
+
+fn raw() Time {
+    var* guard = 0
+    while updating() && guard < 100000 {
+        guard++
+    }
+    return Time{Year: read(0x09), Month: read(0x08), Day: read(0x07), Hour: read(0x04), Minute: read(0x02), Second: read(0x00)}
+}
+
+fn same(a Time, b Time) bool {
+    return a.Year == b.Year && a.Month == b.Month && a.Day == b.Day && a.Hour == b.Hour && a.Minute == b.Minute && a.Second == b.Second
+}
+
+fn Now() Time {
+    var* t = raw()
+    var* again = raw()
+    var* tries = 0
+    while !same(t, again) && tries < 5 {
+        t = again
+        again = raw()
+        tries++
+    }
+    var* status = read(0x0B)
+    var* pm = (t.Hour & 0x80) != 0
+    t.Hour = t.Hour & 0x7F
+    if (status & 4) == 0 {
+        t.Second = fromBcd(t.Second)
+        t.Minute = fromBcd(t.Minute)
+        t.Hour = fromBcd(t.Hour)
+        t.Day = fromBcd(t.Day)
+        t.Month = fromBcd(t.Month)
+        t.Year = fromBcd(t.Year)
+    }
+    if (status & 2) == 0 && pm {
+        t.Hour = (t.Hour + 12) % 24
+    }
+    t.Year = t.Year + 2000
+    return t
+}
+
+fn two(v int) string {
+    if v < 10 {
+        return "0" + v
+    }
+    return "" + v
+}
+
+fn Clock(t Time) string {
+    return two(t.Hour) + ":" + two(t.Minute) + ":" + two(t.Second)
+}
+
+fn Date(t Time) string {
+    return "" + t.Year + "-" + two(t.Month) + "-" + two(t.Day)
+}
