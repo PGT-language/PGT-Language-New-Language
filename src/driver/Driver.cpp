@@ -290,7 +290,7 @@ namespace pgt
             {
                 try
                 {
-                    std::vector<std::string> cobjs = compileCUnits(codegen.cUnits(), opts.optLevel, false, {}, ctemps);
+                    std::vector<std::string> cobjs = compileCUnits(codegen.cUnits(), opts.optLevel, false, false, {}, ctemps);
                     objects.insert(objects.end(), cobjs.begin(), cobjs.end());
                 }
                 catch (const std::exception &e)

@@ -88,6 +88,10 @@ namespace pgt
 
             module.setTargetTriple(triple);
             module.setDataLayout(tm->createDataLayout());
+            if (g_freestanding && !g_user)
+                for (llvm::Function &f : module)
+                    if (!f.isDeclaration())
+                        f.addFnAttr(llvm::Attribute::NoRedZone);
             return tm;
         }
 

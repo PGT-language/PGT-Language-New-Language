@@ -3,7 +3,11 @@
 #include <stdint.h>
 
 #ifndef PGT_KERNEL_HEAP_SIZE
+#ifdef PGT_USERSPACE
+#define PGT_KERNEL_HEAP_SIZE (4u * 1024u * 1024u)
+#else
 #define PGT_KERNEL_HEAP_SIZE (16u * 1024u * 1024u)
+#endif
 #endif
 
 typedef struct
@@ -24,6 +28,27 @@ typedef struct
 
 extern _Noreturn void pgt_panic(const char *msg) __asm__("pgt.runtime.panicString");
 
+#ifdef PGT_USERSPACE
+static inline int64_t pgt_syscall2(int64_t n, int64_t a, int64_t b)
+{
+    int64_t r;
+    __asm__ volatile("syscall" : "=a"(r) : "a"(n), "D"(a), "S"(b) : "rcx", "r11", "memory");
+    return r;
+}
+
+_Noreturn void pgt_halt(void)
+{
+    for (;;)
+        pgt_syscall2(0, 1, 0);
+}
+
+int64_t write(int32_t fd, const char *data, int64_t n)
+{
+    (void)fd;
+    return pgt_syscall2(1, (int64_t)data, n);
+}
+
+#else
 _Noreturn void pgt_halt(void)
 {
     for (;;)
@@ -73,6 +98,8 @@ int64_t write(int32_t fd, const char *data, int64_t n)
     return n;
 }
 
+#endif
+
 int32_t fflush(void *stream)
 {
     (void)stream;
@@ -81,8 +108,13 @@ int32_t fflush(void *stream)
 
 _Noreturn void pgt_exit(int32_t code)
 {
+#ifdef PGT_USERSPACE
+    for (;;)
+        pgt_syscall2(0, code, 0);
+#else
     (void)code;
     pgt_halt();
+#endif
 }
 
 void *memcpy(void *dst, const void *src, size_t n)
