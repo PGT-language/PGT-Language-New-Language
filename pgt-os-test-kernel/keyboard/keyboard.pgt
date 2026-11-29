@@ -76,6 +76,7 @@ var* kbHead = 0
 var* kbTail = 0
 var* kbDropped = 0
 var* kbLastCode = 0
+var* kbBreak = false
 
 fn Init() {
     var* guard = 0
@@ -342,9 +343,23 @@ fn Irq() {
     if key == KeyDelete && Ctrl() && Alt() {
         key = KeyCtrlAltDel
     }
+    if key == 3 {
+        kbBreak = true
+    }
     if key != 0 {
         push(key)
     }
+}
+
+fn Interrupted() bool {
+    var* hit = kbBreak
+    kbBreak = false
+    return hit
+}
+
+fn Flush() {
+    kbTail = kbHead
+    kbBreak = false
 }
 
 fn Available() bool {

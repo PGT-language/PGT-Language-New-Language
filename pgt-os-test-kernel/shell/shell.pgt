@@ -116,7 +116,7 @@ fn redrawFrom(from int) {
 
 fn showPrompt() {
     if console.CursorX() != 0 {
-        out("\n")
+        console.Write("\n")
     }
     console.ShowCursor(false)
     lastScrolls = console.Scrolls()
@@ -493,8 +493,10 @@ fn cmdSleep(args []string) {
         return
     }
     var* until = pit.UptimeMs() + ms
+    keyboard.Interrupted()
     while pit.UptimeMs() < until {
-        if keyboard.Read() == 3 {
+        if keyboard.Interrupted() {
+            keyboard.Flush()
             outln("^C")
             return
         }
@@ -618,7 +620,7 @@ fn submit() {
     pos = len(line)
     placeCursor()
     console.ShowCursor(false)
-    out("\n")
+    console.Write("\n")
     serial.WriteLn(Prompt + cmd)
     var* words = split(cmd)
     if len(words) > 0 {
@@ -652,7 +654,7 @@ fn handleKey(key int) {
             pos = len(line)
             placeCursor()
             console.ShowCursor(false)
-            out("^C\n")
+            console.Write("^C\n")
             histIndex = len(history)
             showPrompt()
         }
