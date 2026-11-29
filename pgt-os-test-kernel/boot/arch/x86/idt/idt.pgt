@@ -1,11 +1,11 @@
 package idt
 
 #use (
-    "pgt-os-test-kernel/keyboard"
-    "pgt-os-test-kernel/text"
-    "pgt-os-test-kernel/cpu"
-    "pgt-os-test-kernel/pic"
-    "pgt-os-test-kernel/pit"
+    "pgt-os-test-kernel/boot/arch/x86/cpu"
+    "pgt-os-test-kernel/boot/arch/x86/pic"
+    "pgt-os-test-kernel/boot/arch/x86/pit"
+    "pgt-os-test-kernel/drivers/keyboard"
+    "pgt-os-test-kernel/kernel/text"
     "asm"
     "c"
 )
@@ -108,7 +108,7 @@ c {
     };
 
     extern uint64_t pgt_isr_table[48];
-    extern void pgt_on_interrupt(int32_t vector, int64_t error, int64_t rip) __asm__("pgt.pgt-os-test-kernel/idt.OnInterrupt");
+    extern void pgt_on_interrupt(int32_t vector, int64_t error, int64_t rip) __asm__("pgt.pgt-os-test-kernel/boot/arch/x86/idt.OnInterrupt");
 
     static struct pgt_gate pgt_idt[256];
     static struct pgt_idtr pgt_idtr;

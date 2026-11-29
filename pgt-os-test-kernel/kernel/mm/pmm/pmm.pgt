@@ -1,6 +1,6 @@
 package pmm
 
-#use "pgt-os-test-kernel/limine"
+#use "pgt-os-test-kernel/boot/limine"
 
 var* pmmRegion = 0
 var* pmmNext uint64 = 0

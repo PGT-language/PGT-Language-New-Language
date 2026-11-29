@@ -1,8 +1,8 @@
 package text
 
 #use (
-    "pgt-os-test-kernel/console"
-    "pgt-os-test-kernel/serial"
+    "pgt-os-test-kernel/drivers/console"
+    "pgt-os-test-kernel/drivers/serial"
 )
 
 fn Hex(v uint64) string {

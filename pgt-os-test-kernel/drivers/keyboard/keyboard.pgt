@@ -1,8 +1,8 @@
 package keyboard
 
 #use (
-    "pgt-os-test-kernel/ports"
-    "pgt-os-test-kernel/pic"
+    "pgt-os-test-kernel/boot/arch/x86/ports"
+    "pgt-os-test-kernel/boot/arch/x86/pic"
     "c"
 )
 

@@ -1,6 +1,6 @@
 package console
 
-#use "pgt-os-test-kernel/limine"
+#use "pgt-os-test-kernel/boot/limine"
 
 const Black = 0x000000
 const White = 0xFFFFFF

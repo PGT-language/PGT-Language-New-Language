@@ -1,6 +1,6 @@
 package serial
 
-#use "pgt-os-test-kernel/ports"
+#use "pgt-os-test-kernel/boot/arch/x86/ports"
 
 const COM1 = 0x3F8
 

@@ -1,18 +1,18 @@
 package main
 
 #use (
-    "pgt-os-test-kernel/keyboard"
-    "pgt-os-test-kernel/console"
-    "pgt-os-test-kernel/serial"
-    "pgt-os-test-kernel/limine"
-    "pgt-os-test-kernel/shell"
-    "pgt-os-test-kernel/text"
-    "pgt-os-test-kernel/gdt"
-    "pgt-os-test-kernel/idt"
-    "pgt-os-test-kernel/cpu"
-    "pgt-os-test-kernel/pic"
-    "pgt-os-test-kernel/pit"
-    "pgt-os-test-kernel/pmm"
+    "pgt-os-test-kernel/boot/arch/x86/gdt"
+    "pgt-os-test-kernel/boot/arch/x86/idt"
+    "pgt-os-test-kernel/boot/arch/x86/cpu"
+    "pgt-os-test-kernel/boot/arch/x86/pic"
+    "pgt-os-test-kernel/boot/arch/x86/pit"
+    "pgt-os-test-kernel/drivers/keyboard"
+    "pgt-os-test-kernel/drivers/console"
+    "pgt-os-test-kernel/drivers/serial"
+    "pgt-os-test-kernel/kernel/mm/pmm"
+    "pgt-os-test-kernel/kernel/shell"
+    "pgt-os-test-kernel/boot/limine"
+    "pgt-os-test-kernel/kernel/text"
 )
 
 const Version = "0.2"

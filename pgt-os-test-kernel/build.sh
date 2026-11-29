@@ -2,7 +2,7 @@ set -eu
 cd "$(dirname "$0")"
 PGT="${PGT:-../build/pgt}"
 LIMINE_DIR="${LIMINE_DIR:-/usr/share/limine}"
-timeout 110 "$PGT" build . --freestanding -o os.elf
+timeout 110 "$PGT" build kernel --freestanding -o os.elf
 rm -rf iso
 mkdir -p iso/boot/limine iso/EFI/BOOT
 cp os.elf iso/boot/os.elf

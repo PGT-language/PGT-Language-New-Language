@@ -1,6 +1,6 @@
 package rtc
 
-#use "pgt-os-test-kernel/ports"
+#use "pgt-os-test-kernel/boot/arch/x86/ports"
 
 struct Time {
     Year int

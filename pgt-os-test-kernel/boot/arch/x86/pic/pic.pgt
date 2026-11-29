@@ -1,6 +1,6 @@
 package pic
 
-#use "pgt-os-test-kernel/ports"
+#use "pgt-os-test-kernel/boot/arch/x86/ports"
 
 const PIC1 = 0x20
 const PIC2 = 0xA0

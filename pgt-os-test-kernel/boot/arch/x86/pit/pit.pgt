@@ -1,6 +1,6 @@
 package pit
 
-#use "pgt-os-test-kernel/ports"
+#use "pgt-os-test-kernel/boot/arch/x86/ports"
 
 var* ticks int64 = 0
 var* tickHz = 100

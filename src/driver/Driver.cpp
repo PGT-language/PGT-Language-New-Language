@@ -43,7 +43,7 @@ namespace pgt
             return input.stem().string();
         }
 
-        std::vector<std::string> compileCUnits(const std::vector<CodeGen::CUnit> &units, int level, bool kernel,
+        std::vector<std::string> compileCUnits(const std::vector<CodeGen::CUnit> &units, int level, bool kernel, bool user,
                                                const fs::path &extraSource, std::vector<std::string> &temps)
         {
             std::vector<std::string> objects;
@@ -64,8 +64,9 @@ namespace pgt
                 std::string cmd = "clang -c -x c " + shellQuote(src) + " -o " + shellQuote(obj) + " -O" +
                                   std::to_string(level);
                 if (kernel)
-                    cmd += " -target x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -mno-red-zone "
-                           "-mcmodel=kernel -fno-pic -mgeneral-regs-only -fno-builtin -ffunction-sections -fdata-sections";
+                    cmd += std::string(" -target x86_64-unknown-none-elf -ffreestanding -fno-stack-protector -mno-red-zone ") +
+                           (user ? "-mcmodel=small -DPGT_USERSPACE" : "-mcmodel=kernel") +
+                           " -fno-pic -mgeneral-regs-only -fno-builtin -ffunction-sections -fdata-sections";
                 else
                     cmd += " -fPIC";
                 if (std::system(cmd.c_str()) != 0)
@@ -142,9 +143,10 @@ namespace pgt
 
             Loader loader;
             Workspace workspace = loader.load(opts.input, opts.freestanding);
-            bool kernel = workspace.target == "kernel";
+            bool user = workspace.target == "user";
+            bool kernel = workspace.target == "kernel" || user;
             if (kernel)
-                setFreestanding(true);
+                setFreestanding(true, user);
 
             std::string name = outputName(opts.input);
             bool isMain = workspace.root->name == "main";
@@ -229,7 +231,7 @@ namespace pgt
                     script = (l.is_absolute() ? l : fs::path(workspace.modRoot) / l).string();
                 }
                 if (script.empty())
-                    script = (*kdir / "kernel.ld").string();
+                    script = (*kdir / (user ? "user.ld" : "kernel.ld")).string();
                 if (!fs::exists(script))
                 {
                     std::cerr << "pgt: error: linker script '" << script << "' does not exist\n";
@@ -242,7 +244,7 @@ namespace pgt
                 std::vector<std::string> objs;
                 try
                 {
-                    objs = compileCUnits(codegen.cUnits(), opts.optLevel, true, *kdir / "pgt_kernel_rt.c", temps);
+                    objs = compileCUnits(codegen.cUnits(), opts.optLevel, true, user, *kdir / "pgt_kernel_rt.c", temps);
                 }
                 catch (const std::exception &e)
                 {

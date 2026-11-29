@@ -86,7 +86,7 @@ namespace pgt
         if (auto modPath = findModFile(dir))
             mod_ = parseModFile(*modPath);
 
-        freestanding_ = freestanding || (mod_ && mod_->target == "kernel");
+        freestanding_ = freestanding || (mod_ && (mod_->target == "kernel" || mod_->target == "user"));
         stdDir_ = findStdDir();
         loadImplicit("runtime");
         loadImplicit("maps");
@@ -99,7 +99,7 @@ namespace pgt
             ws_.linker = mod_->linker;
             ws_.modRoot = mod_->root.string();
         }
-        if (freestanding_)
+        if (freestanding_ && ws_.target != "user")
             ws_.target = "kernel";
         return std::move(ws_);
     }

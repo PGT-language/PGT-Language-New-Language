@@ -56,6 +56,7 @@ namespace pgt
         }
 
         bool g_freestanding = false;
+        bool g_user = false;
 
         std::unique_ptr<llvm::TargetMachine> makeMachine(llvm::Module &module, int level)
         {
@@ -79,7 +80,8 @@ namespace pgt
             std::unique_ptr<llvm::TargetMachine> tm(target->createTargetMachine(
                 triple, "generic", g_freestanding ? "-mmx,-sse,-sse2,-sse3,-ssse3,-sse4.1,-sse4.2,-avx,-avx2,+soft-float" : "",
                 opts, g_freestanding ? llvm::Reloc::Static : llvm::Reloc::PIC_,
-                g_freestanding ? std::optional<llvm::CodeModel::Model>(llvm::CodeModel::Kernel) : std::nullopt,
+                g_freestanding ? std::optional<llvm::CodeModel::Model>(g_user ? llvm::CodeModel::Small : llvm::CodeModel::Kernel)
+                               : std::nullopt,
                 codegenLevel(level)));
             if (!tm)
                 throw std::runtime_error("cannot create LLVM target machine");
@@ -91,9 +93,10 @@ namespace pgt
 
     }
 
-    void setFreestanding(bool on)
+    void setFreestanding(bool on, bool user)
     {
         g_freestanding = on;
+        g_user = user;
     }
 
     namespace
