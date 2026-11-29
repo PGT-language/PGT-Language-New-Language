@@ -121,7 +121,10 @@ fn showPrompt() {
     console.ShowCursor(false)
     lastScrolls = console.Scrolls()
     startY = console.CursorY()
-    colored(console.Green, Prompt)
+    var* fg = console.Foreground()
+    console.SetColor(console.Green, console.Background())
+    console.Write(Prompt)
+    console.SetColor(fg, console.Background())
     syncScroll()
     line = []
     pos = 0
@@ -270,6 +273,17 @@ fn split(s string) []string {
     return parts
 }
 
+fn join(words []string) string {
+    var* s = ""
+    for i in 0..len(words) {
+        if i > 0 {
+            s = s + " "
+        }
+        s = s + words[i]
+    }
+    return s
+}
+
 fn parseInt(s string) (int64, bool) {
     if len(s) == 0 {
         return 0, false
@@ -390,7 +404,15 @@ fn cmdCpu() {
         outln("model:  " + brand)
     }
     var* a, _, _, _ = cpu.Cpuid(1, 0)
-    outln("family " + ((a >> 8) & 15) + ", model " + ((a >> 4) & 15) + ", stepping " + (a & 15))
+    var* family = (a >> 8) & 15
+    var* model = (a >> 4) & 15
+    if family == 15 {
+        family = family + ((a >> 20) & 0xFF)
+    }
+    if family == 6 || family >= 15 {
+        model = model | (((a >> 16) & 15) << 4)
+    }
+    outln("family " + family + ", model " + model + ", stepping " + (a & 15))
 }
 
 fn cmdIrq() {
@@ -512,16 +534,7 @@ fn execute(cmd string) {
     switch args[0] {
         case "help" { cmdHelp(args) }
         case "clear" { console.Clear() }
-        case "echo" {
-            var* rest = ""
-            for i in 1..len(args) {
-                if i > 1 {
-                    rest = rest + " "
-                }
-                rest = rest + args[i]
-            }
-            outln(rest)
-        }
+        case "echo" { outln(join(args[1:])) }
         case "about" { cmdAbout() }
         case "uptime" { outln("up " + duration(pit.UptimeMs()) + " (" + pit.Ticks() + " ticks)") }
         case "date", "time" { cmdDate() }
@@ -607,8 +620,9 @@ fn submit() {
     console.ShowCursor(false)
     out("\n")
     serial.WriteLn(Prompt + cmd)
-    if len(split(cmd)) > 0 {
-        remember(cmd)
+    var* words = split(cmd)
+    if len(words) > 0 {
+        remember(join(words))
     }
     histIndex = len(history)
     draft = ""
