@@ -5,6 +5,7 @@ package main
     "pgt-os-test-kernel/console"
     "pgt-os-test-kernel/serial"
     "pgt-os-test-kernel/limine"
+    "pgt-os-test-kernel/shell"
     "pgt-os-test-kernel/text"
     "pgt-os-test-kernel/gdt"
     "pgt-os-test-kernel/idt"
@@ -14,7 +15,8 @@ package main
     "pgt-os-test-kernel/pmm"
 )
 
-const Banner = "PGT OS 0.1 - a kernel written in PGT"
+const Version = "0.2"
+const Banner = "PGT OS " + Version + " - a kernel written in PGT"
 
 fn showMemory() {
     var* count = limine.MemmapCount()
@@ -27,25 +29,6 @@ fn showMemory() {
     text.Println("usable memory: " + mib + " MiB")
     var* frame = pmm.Alloc()
     text.Println("first free frame: " + text.Hex(frame))
-}
-
-fn showTicks(lastShown int64) int64 {
-    var* now = pit.Ticks()
-    if now == lastShown {
-        return lastShown
-    }
-    if console.Ready() {
-        var* x = console.CursorX()
-        var* y = console.CursorY()
-        console.SetColor(console.Yellow, console.Black)
-        console.WriteAt(0, console.Rows() - 1, "ticks: " + now + "  uptime ms: " + pit.UptimeMs() + "          ")
-        console.SetColor(console.Gray, console.Black)
-        console.SetCursor(x, y)
-    }
-    if now == 100 {
-        serial.WriteLn("timer: 100 ticks elapsed")
-    }
-    return now
 }
 
 fn kmain() {
@@ -80,16 +63,6 @@ fn kmain() {
 
     cpu.Int3()
     text.Println("breakpoint handled, count=" + idt.Breakpoints())
-    text.Println("type on the keyboard; the keys are echoed below")
-
-    var* shown int64 = -1
-    while true {
-        shown = showTicks(shown)
-        var* key = keyboard.Read()
-        if key >= 0 {
-            text.Print(string(char(key)))
-        } else {
-            cpu.Hlt()
-        }
-    }
+    shell.Version(Version)
+    shell.Run()
 }

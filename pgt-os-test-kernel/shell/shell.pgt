@@ -238,7 +238,6 @@ fn complete() {
     var* saved = lineString(0)
     var* savedPos = pos
     console.ShowCursor(false)
-    console.SetCursor(console.CursorX(), console.CursorY())
     var* offset = len(Prompt) + len(line)
     console.SetCursor(offset % console.Cols(), startY + offset / console.Cols())
     out("\n")
