@@ -1,0 +1,300 @@
+package sched
+
+#use (
+    "pgt-os-test-kernel/boot/arch/x86/cpu"
+    "pgt-os-test-kernel/boot/arch/x86/pit"
+    "asm"
+    "c"
+)
+
+const MaxTasks = 16
+const StackSize = 32768
+
+const (
+    Free = iota
+    Ready
+    Running
+    Sleeping
+    Dead
+)
+
+asm {
+    .text
+    .p2align 4
+    .global pgt_sched_switch
+pgt_sched_switch:
+    pushfq
+    push rbp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov [rdi], rsp
+    mov rsp, rsi
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    popfq
+    ret
+
+    .p2align 4
+    .global pgt_sched_trampoline
+pgt_sched_trampoline:
+    xor ebp, ebp
+    and rsp, -16
+    cld
+    call pgt_sched_task_main
+    ud2
+}
+
+c {
+    #include <stdint.h>
+
+    extern void pgt_sched_trampoline(void);
+    extern void pgt_sched_switch(uint64_t *save, uint64_t next);
+    extern void pgt_sched_run_current(void) __asm__("pgt.pgt-os-test-kernel/kernel/sched.TaskMain");
+
+    static uint8_t pgt_sched_stacks[16][32768] __attribute__((aligned(16)));
+    static uint64_t pgt_sched_rsp[16];
+
+    void pgt_sched_task_main(void)
+    {
+        pgt_sched_run_current();
+    }
+
+    uint64_t pgt_sched_prepare(int64_t slot)
+    {
+        uint64_t *sp = (uint64_t *)(pgt_sched_stacks[slot] + sizeof pgt_sched_stacks[slot]);
+        *--sp = 0;
+        *--sp = (uint64_t)pgt_sched_trampoline;
+        *--sp = 0x202;
+        for (int i = 0; i < 6; i++)
+            *--sp = 0;
+        pgt_sched_rsp[slot] = (uint64_t)sp;
+        return (uint64_t)pgt_sched_stacks[slot];
+    }
+
+    void pgt_sched_do_switch(int64_t from, int64_t to)
+    {
+        pgt_sched_switch(&pgt_sched_rsp[from], pgt_sched_rsp[to]);
+    }
+}
+
+extern fn pgt_sched_prepare(slot int64) uint64
+extern fn pgt_sched_do_switch(from int64, to int64)
+
+fn nothing() {
+}
+
+var* states = make([]int, MaxTasks)
+var* names = make([]string, MaxTasks)
+var* entries = make([]fn(), MaxTasks)
+var* wakeAt = make([]int64, MaxTasks)
+var* runs = make([]int64, MaxTasks)
+var* ids = make([]int, MaxTasks)
+var* current = 0
+var* nextId = 0
+var* switches int64 = 0
+
+fn Init(name string) {
+    for i in 0..MaxTasks {
+        states[i] = Free
+        entries[i] = nothing
+    }
+    states[0] = Running
+    names[0] = name
+    ids[0] = nextId
+    runs[0] = 1
+    nextId++
+    current = 0
+}
+
+fn Spawn(name string, entry fn()) int {
+    for i in 1..MaxTasks {
+        if states[i] == Free || states[i] == Dead {
+            pgt_sched_prepare(int64(i))
+            names[i] = name
+            entries[i] = entry
+            wakeAt[i] = 0
+            runs[i] = 0
+            ids[i] = nextId
+            nextId++
+            states[i] = Ready
+            return ids[i]
+        }
+    }
+    return -1
+}
+
+fn TaskMain() {
+    cpu.Sti()
+    var* entry = entries[current]
+    entry()
+    Exit()
+}
+
+fn runnable(i int) bool {
+    if states[i] == Ready {
+        return true
+    }
+    if states[i] == Sleeping && pit.Ticks() >= wakeAt[i] {
+        states[i] = Ready
+        return true
+    }
+    return false
+}
+
+fn pick() int {
+    for step in 1..MaxTasks + 1 {
+        var* i = (current + step) % MaxTasks
+        if runnable(i) {
+            return i
+        }
+    }
+    return -1
+}
+
+fn switchTo(next int) {
+    var* prev = current
+    if states[prev] == Running {
+        states[prev] = Ready
+    }
+    states[next] = Running
+    runs[next]++
+    current = next
+    if next != prev {
+        switches++
+        pgt_sched_do_switch(int64(prev), int64(next))
+    }
+}
+
+fn Yield() bool {
+    var* next = pick()
+    if next < 0 || next == current {
+        return false
+    }
+    switchTo(next)
+    return true
+}
+
+fn block() {
+    while true {
+        var* next = pick()
+        if next >= 0 {
+            switchTo(next)
+            return
+        }
+        cpu.Sti()
+        cpu.Hlt()
+        cpu.Cli()
+    }
+}
+
+fn Sleep(ms int64) {
+    var* flags = saveFlags()
+    cpu.Cli()
+    var* ticks = (ms * int64(pit.TickHz()) + 999) / 1000
+    wakeAt[current] = pit.Ticks() + ticks
+    states[current] = Sleeping
+    block()
+    restoreFlags(flags)
+}
+
+fn Exit() {
+    cpu.Cli()
+    states[current] = Dead
+    block()
+}
+
+fn saveFlags() uint64 {
+    var* f uint64 = 0
+    asm {
+        pushfq
+        pop rax
+        mov {f}, rax
+    }
+    return f
+}
+
+fn restoreFlags(f uint64) {
+    if (f & 0x200) != 0 {
+        cpu.Sti()
+    }
+}
+
+fn Current() int {
+    return ids[current]
+}
+
+fn Switches() int64 {
+    return switches
+}
+
+fn Count() int {
+    var* n = 0
+    for i in 0..MaxTasks {
+        if states[i] != Free && states[i] != Dead {
+            n++
+        }
+    }
+    return n
+}
+
+fn slotAt(index int) int {
+    var* n = 0
+    for i in 0..MaxTasks {
+        if states[i] != Free && states[i] != Dead {
+            if n == index {
+                return i
+            }
+            n++
+        }
+    }
+    return -1
+}
+
+fn Id(index int) int {
+    var* s = slotAt(index)
+    if s < 0 {
+        return -1
+    }
+    return ids[s]
+}
+
+fn Name(index int) string {
+    var* s = slotAt(index)
+    if s < 0 {
+        return ""
+    }
+    return names[s]
+}
+
+fn State(index int) int {
+    var* s = slotAt(index)
+    if s < 0 {
+        return -1
+    }
+    return states[s]
+}
+
+fn Runs(index int) int64 {
+    var* s = slotAt(index)
+    if s < 0 {
+        return -1
+    }
+    return runs[s]
+}
+
+fn StateName(st int) string {
+    switch st {
+        case Ready { return "ready" }
+        case Running { return "running" }
+        case Sleeping { return "sleeping" }
+        case Dead { return "dead" }
+    }
+    return "free"
+}
