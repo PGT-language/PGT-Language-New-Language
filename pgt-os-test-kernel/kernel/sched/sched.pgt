@@ -3,8 +3,8 @@ package sched
 #use (
     "pgt-os-test-kernel/boot/arch/x86/cpu"
     "pgt-os-test-kernel/boot/arch/x86/pit"
-    "asm"
-    "c"
+    "std/asm"
+    "std/c"
 )
 
 const MaxTasks = 16
