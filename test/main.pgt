@@ -4,7 +4,12 @@ package main
     "std/memory"
     "std/fmt"
     "std/asm"
+    "std/c"
 )
+
+c {
+    #include <stdio.h>
+}
 
 fn main() {
     var* a int64 = 7
@@ -14,6 +19,9 @@ fn main() {
         mov {a}, rax
         add rax, {b}
         mov {a}, rax
+    }
+    c {
+        printf("Hello, World!\n");
     }
     var& := a = malloc(free[byte] 1024)
     var& := b = malloc(free[byte] 1024)

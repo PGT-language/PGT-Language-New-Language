@@ -1,10 +1,10 @@
 package main
 
 #use (
-    "http"
-    "conv"
-    "fmt"
-    "os"
+    "std/http"
+    "std/conv"
+    "std/fmt"
+    "std/os"
 )
 
 fn index(w http.ResponseWriter, r *http.Request) {
