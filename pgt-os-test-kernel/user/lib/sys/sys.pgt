@@ -42,6 +42,9 @@ const (
     SysReboot
     SysHalt
     SysLog
+    SysYield
+    SysTaskInfo
+    SysSpawn
 )
 
 fn Call(n int64, a int64, b int64, c int64, d int64) int64 {
@@ -209,4 +212,59 @@ fn Hex(v uint64) string {
         shift -= 4
     }
     return "0x" + out
+}
+
+fn Yield() bool {
+    return call0(SysYield) != 0
+}
+
+fn TaskCount() int {
+    return int(call2(SysTaskInfo, -1, 0))
+}
+
+fn TaskSwitches() int64 {
+    return call2(SysTaskInfo, -1, 1)
+}
+
+fn CurrentTask() int {
+    return int(call2(SysTaskInfo, -1, 2))
+}
+
+fn TaskId(i int) int {
+    return int(call2(SysTaskInfo, int64(i), 0))
+}
+
+fn TaskState(i int) int {
+    return int(call2(SysTaskInfo, int64(i), 1))
+}
+
+fn TaskRuns(i int) int64 {
+    return call2(SysTaskInfo, int64(i), 2)
+}
+
+fn TaskName(i int) string {
+    var* v = call2(SysTaskInfo, int64(i), 3)
+    var* out = ""
+    for k in 0..8 {
+        var* ch = int((v >> int64(k * 8)) & 0xFF)
+        if ch == 0 {
+            break
+        }
+        out = out + string(char(ch))
+    }
+    return out
+}
+
+fn TaskStateName(st int) string {
+    switch st {
+        case 1 { return "ready" }
+        case 2 { return "running" }
+        case 3 { return "sleeping" }
+        case 4 { return "dead" }
+    }
+    return "free"
+}
+
+fn Spawn(kind int) int {
+    return int(call1(SysSpawn, int64(kind)))
 }

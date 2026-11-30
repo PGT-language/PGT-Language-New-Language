@@ -12,6 +12,7 @@ package main
     "pgt-os-test-kernel/drivers/serial"
     "pgt-os-test-kernel/kernel/syscall"
     "pgt-os-test-kernel/kernel/mm/pmm"
+    "pgt-os-test-kernel/kernel/sched"
     "pgt-os-test-kernel/kernel/exec"
     "pgt-os-test-kernel/boot/limine"
     "pgt-os-test-kernel/kernel/text"
@@ -67,7 +68,11 @@ fn kmain() {
     text.Println("breakpoint handled, count=" + idt.Breakpoints())
     syscall.SetExitHandler(onUserExit)
     idt.SetUserFaultHandler(onUserFault)
+    syscall.SetSpawnHandler(spawnDemo)
     sysentry.Init(syscall.Dispatch)
+    sched.Init("shell")
+    sched.Spawn("ticker", ticker)
+    text.Println("scheduler ready: cooperative round robin, " + sched.Count() + " tasks")
     text.Println("syscall/sysret ready, starting the shell in ring 3")
     startShell()
 }
@@ -93,4 +98,41 @@ fn onUserFault(vec int, err int64, rip int64) {
     text.Println("shell crashed: " + idt.ExceptionName(vec) + " err=" + err + " rip=" + text.Hex(uint64(rip)) + ", restarting")
     console.SetColor(console.Gray, console.Black)
     startShell()
+}
+
+var* tickerCount int64 = 0
+
+fn ticker() {
+    while true {
+        tickerCount++
+        sched.Sleep(1000)
+    }
+}
+
+fn worker() {
+    var* id = sched.Current()
+    serial.WriteLn("worker " + id + " started")
+    for i in 0..10 {
+        sched.Sleep(200)
+    }
+    serial.WriteLn("worker " + id + " finished")
+}
+
+fn spinner() {
+    var* frames = "|/-\\"
+    var* i = 0
+    while i < 200 {
+        console.WriteAt(console.Cols() - 1, 0, string(frames[i % 4]))
+        i++
+        sched.Sleep(50)
+    }
+    console.WriteAt(console.Cols() - 1, 0, " ")
+}
+
+fn spawnDemo(kind int64) int64 {
+    switch kind {
+        case 0 { return int64(sched.Spawn("worker", worker)) }
+        case 1 { return int64(sched.Spawn("spinner", spinner)) }
+    }
+    return -1
 }
