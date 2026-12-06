@@ -17,3 +17,5 @@ pgt-os-test-kernel/iso/boot/limine/limine-bios.sys
 pgt-os-test-kernel/iso/boot/limine/limine-uefi-cd.bin
 pgt-os-test-kernel/iso/boot/limine/limine.conf
 pgt-os-test-kernel/shell.elf
+pgt-os-test-kernel/kernel/main
+pgt-os-test-kernel/build.log

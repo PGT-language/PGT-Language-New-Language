@@ -16,7 +16,6 @@ fn main() {
     var* b int64 = 100
     asm {
         mov rax, {a}
-        mov {a}, rax
         add rax, {b}
         mov {a}, rax
     }
