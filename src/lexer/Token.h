@@ -82,7 +82,6 @@ namespace pgt
         KwDefer,
         KwC,
         KwHtml,
-        KwSql,
         KwLink,
     };
 

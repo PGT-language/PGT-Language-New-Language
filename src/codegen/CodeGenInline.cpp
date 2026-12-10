@@ -247,8 +247,6 @@ namespace pgt
 
     void CodeGen::genTopBlocks(const Program &p)
     {
-        if (p.usesSql)
-            requireImport("sql", "sql", p.sqlLine, p.sqlCol);
         for (const TopBlock &b : p.blocks)
         {
             requireImport(b.isC ? "c" : "asm", b.isC ? "c" : "asm", b.line, b.col);

@@ -10,9 +10,6 @@ namespace pgt
 
     std::vector<std::string> asmPlaceholders(const std::string &text);
     std::vector<std::string> cPlaceholders(const std::string &text);
-    std::string sqlTransform(const std::string &text, std::vector<std::string> &params);
-    std::string sqlFirstKeyword(const std::string &text);
-    void sqlValidate(const std::string &text, int baseLine, int baseCol);
     void scanC(const std::string &text, const std::function<void(size_t, size_t)> &onBrace);
 
     class Lexer
@@ -43,7 +40,6 @@ namespace pgt
         int hexEscape(int line, int col);
         Token lexAsmBody(int line, int col);
         Token lexCBody(int line, int col);
-        Token lexSqlBody(int line, int col);
         bool atHtmlBlock(const std::vector<Token> &out) const;
         void lexHtml(std::vector<Token> &out, int line, int col);
         Tok prevKind_ = Tok::Eof;
