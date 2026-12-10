@@ -101,6 +101,7 @@ fn isClauseWord(w string) bool {
             "FULL", "CROSS", "OUTER", "ON", "USING", "WINDOW", "FETCH",
             "VALUES", "SET", "INTO", "RETURNING", "WHEN", "THEN", "ELSE", "END" {
             return true
+        }
     }
     return false
 }
@@ -112,6 +113,7 @@ fn isReservedWord(w string) bool {
             "UPDATE", "DELETE", "CREATE", "DROP", "TABLE", "INDEX", "PRIMARY",
             "KEY", "DEFAULT", "CHECK", "CONSTRAINT", "FOREIGN", "REFERENCES" {
             return true
+        }
     }
     return false
 }
@@ -226,6 +228,7 @@ fn (p *parser) parseTypeName() string {
             }
             default {
                 return out
+            }
         }
     }
     return out
