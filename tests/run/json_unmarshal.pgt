@@ -1,0 +1,67 @@
+package main
+
+#use (
+    "json"
+    "fmt"
+)
+
+struct Tag {
+    Name string `json:"name"`
+}
+
+struct User {
+    ID int64 `json:"id"`
+    Name string `json:"name"`
+    Email string `json:"email,omitempty"`
+    Age int
+    Score float `json:"score"`
+    Admin bool `json:"admin"`
+    Tags []Tag `json:"tags"`
+    Boss *User `json:"boss,omitempty"`
+    Meta map[string]int `json:"meta"`
+    Extra any `json:"extra"`
+    Raw []byte `json:"raw"`
+    Big uint64 `json:"big,string"`
+    Keep string
+}
+
+fn main() {
+    var* src = `{"id":2,"name":"Миша <😀","age":30,"score":0.1,"admin":true,"tags":[{"name":"x"},{"NAME":"y"}],
+        "boss":{"id":1,"name":"boss"},"meta":{"z":1,"a":2},"extra":{"list":[1,2.5,"s",null,false]},"raw":"AAH/","big":"18446744073709551615","unknown":[1,{}]}`
+    var* u = User{Keep: "kept"}
+    var* err = json.Unmarshal(src, &u)
+    fmt.Println("[", err, "]")
+    fmt.Println(u.ID, " ", u.Name, " ", u.Age, " ", u.Score, " ", u.Admin, " ", len(u.Tags), " ", u.Tags[1].Name, " ", u.Boss.Name, " ", u.Meta["a"], " ", u.Meta["z"], " ", len(u.Raw), " ", u.Raw[2], " ", u.Big, " ", u.Keep)
+    var* back, _ = json.Marshal(u.Extra)
+    fmt.Println(back)
+    var* again, _ = json.Marshal(u)
+    var* u2 = User{}
+    json.Unmarshal(again, &u2)
+    var* again2, _ = json.Marshal(u2)
+    fmt.Println(again == again2)
+    var* nums []int64 = []
+    fmt.Println(json.Unmarshal("[1, -9223372036854775808, 9223372036854775807]", &nums), " ", nums)
+    var* anyv any = nil
+    json.Unmarshal(`[1, 1.5, "x", {"k": true}]`, &anyv)
+    var* av, _ = json.Marshal(anyv)
+    fmt.Println(av)
+    var* small = 0
+    fmt.Println(json.Unmarshal("3000000000", &small))
+    var* b byte = 0
+    fmt.Println(json.Unmarshal("300", &b))
+    fmt.Println(json.Unmarshal(`{"age":"x"}`, &u))
+    fmt.Println(json.Unmarshal(`{"tags":[{"name":5}]}`, &u))
+    fmt.Println(json.Unmarshal("1", u))
+    fmt.Println(json.Unmarshal("{", &u))
+    var* mp map[string]string = nil
+    json.Unmarshal(`{"b":"2","a":"1"}`, &mp)
+    var* ms, _ = json.Marshal(mp)
+    fmt.Println(ms)
+    var* pu *User = nil
+    json.Unmarshal(`{"id":7}`, &pu)
+    fmt.Println(pu.ID)
+    json.Unmarshal(`null`, &pu)
+    fmt.Println(pu == nil)
+}
+
+return 0

@@ -1,0 +1,16 @@
+{"id":2,"name":"Миша \u003cscript\u003e","Age":30,"score":0.1,"admin":true,"tags":[{"name":"x"},{"name":"y"}],"boss":{"id":1,"name":"boss","Age":0,"score":0,"admin":false,"tags":[],"meta":null,"extra":null,"raw":"","big":"0"},"meta":{"a":2,"z":1},"extra":1.5e+21,"raw":"AAH/","big":"18446744073709551615"} []
+true
+[1,"two",3.25,true,null,-0.5,100,1e-7,123456789.125]
+{
+  "id": 1,
+  "name": "boss",
+  "Age": 0,
+  "score": 0,
+  "admin": false,
+  "tags": [],
+  "meta": null,
+  "extra": null,
+  "raw": "",
+  "big": "0"
+}
+-9223372036854775808

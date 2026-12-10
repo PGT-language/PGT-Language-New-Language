@@ -1,0 +1,24 @@
+package main
+
+#use (
+    "json"
+    "fmt"
+)
+
+fn main() {
+    var* v, err = json.Parse(` { "user": {"name": "Миша \"M\" \u00e9 \ud83d\ude00", "age": 30, "tags": ["a", "b"], "ok": true, "x": null},
+        "n": -12.5e3, "big": 9223372036854775807 } `)
+    fmt.Println(err)
+    fmt.Println(v.At("user.name").String(), " ", v.At("user.age").Int(), " ", v.At("user.tags.1").String(), " ", v.Get("user").Get("ok").Bool(), " ", v.At("user.x").IsNull(), " ", v.At("nope.deep").IsNull())
+    fmt.Println(v.Get("n").Float(), " ", v.Get("big").Int(), " ", v.Get("user").Keys(), " ", v.Get("user").Len())
+    fmt.Println(v.Raw())
+    var* ind, _ = json.Indent(`{"a":[1,2,{}],"b":{"c":[]}}`, "", "  ")
+    fmt.Println(ind)
+    for bad in ["", "{", "[1,]", "{\"a\" 1}", "tru", "01", "\"ab", "[1] x", "{\"a\":\"\t\"}", "-", "1.", "\"\\q\""] {
+        var* _, e = json.Parse(bad)
+        fmt.Println(json.Quote(bad), " => ", e)
+    }
+    fmt.Println(json.Quote("<a href='x'>&</a>\n\x01"), " ", json.Valid("[]"), " ", json.Valid("[1"))
+}
+
+return 0
