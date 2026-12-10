@@ -64,6 +64,38 @@ namespace pgt
             return labels;
         }
 
+        std::string stripAsmComments(const std::string &text)
+        {
+            std::string out;
+            size_t i = 0, n = text.size();
+            while (i < n)
+            {
+                char c = text[i];
+                if (c == '"' || c == '\'')
+                {
+                    out += text[i++];
+                    while (i < n && text[i] != c && text[i] != '\n')
+                    {
+                        if (text[i] == '\\' && i + 1 < n)
+                            out += text[i++];
+                        out += text[i++];
+                    }
+                    if (i < n && text[i] == c)
+                        out += text[i++];
+                    continue;
+                }
+                if (c == ';')
+                {
+                    while (i < n && text[i] != '\n')
+                        ++i;
+                    continue;
+                }
+                out += c;
+                ++i;
+            }
+            return out;
+        }
+
         std::string ptrPrefix(int size)
         {
             switch (size)
@@ -86,18 +118,20 @@ namespace pgt
             while (i < n)
             {
                 char c = text[i];
-                if (c == ';')
+                if (c == '"' || c == '\'')
                 {
-                    size_t b = i;
-                    while (i < n && text[i] != '\n')
-                        ++i;
-                    std::string cm = text.substr(b, i - b);
-                    for (char ch : cm)
+                    out += c;
+                    ++i;
+                    while (i < n && text[i] != c && text[i] != '\n')
                     {
-                        out += ch;
-                        if (ch == '$' && real)
+                        if (text[i] == '\\' && i + 1 < n)
+                            out += text[i++];
+                        if (real && text[i] == '$')
                             out += '$';
+                        out += text[i++];
                     }
+                    if (i < n && text[i] == c)
+                        out += text[i++];
                     continue;
                 }
                 if (c == '{')
@@ -223,8 +257,9 @@ namespace pgt
             }
             else
             {
-                checkAssembly(b.text, b.line);
-                module_->appendModuleInlineAsm(".intel_syntax noprefix\n" + b.text + "\n.att_syntax\n.text\n");
+                std::string text = stripAsmComments(b.text);
+                checkAssembly(text, b.line);
+                module_->appendModuleInlineAsm(".intel_syntax noprefix\n" + text + "\n.att_syntax\n.text\n");
             }
         }
     }
@@ -269,7 +304,8 @@ namespace pgt
             sizes.push_back(size);
         }
 
-        checkAssembly(renderAsm(stmt.text, stmt.names, sizes, false), stmt.line);
+        std::string text = stripAsmComments(stmt.text);
+        checkAssembly(renderAsm(text, stmt.names, sizes, false), stmt.line);
 
         std::string constraints;
         for (size_t i = 0; i < addrs.size(); ++i)
@@ -281,7 +317,7 @@ namespace pgt
 
         std::vector<llvm::Type *> ptrs(addrs.size(), builder_.getPtrTy());
         auto *fty = llvm::FunctionType::get(builder_.getVoidTy(), ptrs, false);
-        llvm::InlineAsm *ia = llvm::InlineAsm::get(fty, renderAsm(stmt.text, stmt.names, sizes, true), constraints,
+        llvm::InlineAsm *ia = llvm::InlineAsm::get(fty, renderAsm(text, stmt.names, sizes, true), constraints,
                                                    true, false, llvm::InlineAsm::AD_Intel);
         llvm::CallInst *call = builder_.CreateCall(ia, addrs);
         for (size_t i = 0; i < addrs.size(); ++i)
