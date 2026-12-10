@@ -1,0 +1,136 @@
+package orm
+
+interface BeforeCreator {
+    BeforeCreate(tx *DB) string
+}
+
+interface AfterCreator {
+    AfterCreate(tx *DB) string
+}
+
+interface BeforeSaver {
+    BeforeSave(tx *DB) string
+}
+
+interface AfterSaver {
+    AfterSave(tx *DB) string
+}
+
+interface BeforeUpdater {
+    BeforeUpdate(tx *DB) string
+}
+
+interface AfterUpdater {
+    AfterUpdate(tx *DB) string
+}
+
+interface BeforeDeleter {
+    BeforeDelete(tx *DB) string
+}
+
+interface AfterDeleter {
+    AfterDelete(tx *DB) string
+}
+
+interface AfterFinder {
+    AfterFind(tx *DB) string
+}
+
+fn callBeforeCreate(tx *DB, m any) string {
+    if m == nil {
+        return ""
+    }
+    var* h, ok = m.(BeforeCreator)
+    if ok {
+        return h.BeforeCreate(tx)
+    }
+    return ""
+}
+
+fn callAfterCreate(tx *DB, m any) string {
+    if m == nil {
+        return ""
+    }
+    var* h, ok = m.(AfterCreator)
+    if ok {
+        return h.AfterCreate(tx)
+    }
+    return ""
+}
+
+fn callBeforeSave(tx *DB, m any) string {
+    if m == nil {
+        return ""
+    }
+    var* h, ok = m.(BeforeSaver)
+    if ok {
+        return h.BeforeSave(tx)
+    }
+    return ""
+}
+
+fn callAfterSave(tx *DB, m any) string {
+    if m == nil {
+        return ""
+    }
+    var* h, ok = m.(AfterSaver)
+    if ok {
+        return h.AfterSave(tx)
+    }
+    return ""
+}
+
+fn callBeforeUpdate(tx *DB, m any) string {
+    if m == nil {
+        return ""
+    }
+    var* h, ok = m.(BeforeUpdater)
+    if ok {
+        return h.BeforeUpdate(tx)
+    }
+    return ""
+}
+
+fn callAfterUpdate(tx *DB, m any) string {
+    if m == nil {
+        return ""
+    }
+    var* h, ok = m.(AfterUpdater)
+    if ok {
+        return h.AfterUpdate(tx)
+    }
+    return ""
+}
+
+fn callBeforeDelete(tx *DB, m any) string {
+    if m == nil {
+        return ""
+    }
+    var* h, ok = m.(BeforeDeleter)
+    if ok {
+        return h.BeforeDelete(tx)
+    }
+    return ""
+}
+
+fn callAfterDelete(tx *DB, m any) string {
+    if m == nil {
+        return ""
+    }
+    var* h, ok = m.(AfterDeleter)
+    if ok {
+        return h.AfterDelete(tx)
+    }
+    return ""
+}
+
+fn callAfterFind(tx *DB, m any) string {
+    if m == nil {
+        return ""
+    }
+    var* h, ok = m.(AfterFinder)
+    if ok {
+        return h.AfterFind(tx)
+    }
+    return ""
+}

@@ -1,0 +1,136 @@
+package orm
+
+#use "sql"
+
+var* spSeq = 0
+
+struct atomic {
+    owned bool
+    sp string
+    tx *sql.Tx
+}
+
+fn nextSavepoint(prefix string) string {
+    spSeq++
+    return prefix + spSeq
+}
+
+fn (db *DB) Begin() *DB {
+    var* n = db.session()
+    if db.Error != "" {
+        n.Error = db.Error
+        return n
+    }
+    if db.c.tx != nil {
+        var* sp = nextSavepoint("orm_sp_")
+        var* none []any = []
+        var* res, err = db.execSQL("SAVEPOINT " + sp, none)
+        if err != "" {
+            n.Error = err
+            return n
+        }
+        n.c = &link{db: db.c.db, tx: db.c.tx, sp: sp}
+        return n
+    }
+    var* tx, err = db.c.db.Begin()
+    if err != "" {
+        n.Error = err
+        return n
+    }
+    n.c = &link{db: db.c.db, tx: tx}
+    return n
+}
+
+fn (db *DB) Commit() *DB {
+    var* n = db.session()
+    if db.c.tx == nil {
+        n.Error = "orm: not in a transaction"
+        return n
+    }
+    if db.c.sp != "" {
+        var* none []any = []
+        var* res, err = db.execSQL("RELEASE SAVEPOINT " + db.c.sp, none)
+        n.Error = err
+        return n
+    }
+    n.Error = db.c.tx.Commit()
+    return n
+}
+
+fn (db *DB) Rollback() *DB {
+    var* n = db.session()
+    if db.c.tx == nil {
+        n.Error = "orm: not in a transaction"
+        return n
+    }
+    var* none []any = []
+    if db.c.sp != "" {
+        var* res, err = db.execSQL("ROLLBACK TO SAVEPOINT " + db.c.sp, none)
+        if err != "" {
+            n.Error = err
+            return n
+        }
+        var* res2, err2 = db.execSQL("RELEASE SAVEPOINT " + db.c.sp, none)
+        n.Error = err2
+        return n
+    }
+    n.Error = db.c.tx.Rollback()
+    return n
+}
+
+fn (db *DB) Transaction(f fn(tx *DB) string) string {
+    var* tx = db.Begin()
+    if tx.Error != "" {
+        return tx.Error
+    }
+    var* err = f(tx)
+    if err != "" {
+        tx.Rollback()
+        return err
+    }
+    return tx.Commit().Error
+}
+
+fn (db *DB) atomicBegin() (*DB, *atomic) {
+    var* a = &atomic{}
+    var* work = db.clone()
+    var* none []any = []
+    if db.c.tx != nil {
+        a.sp = nextSavepoint("orm_auto_")
+        var* res, err = db.execSQL("SAVEPOINT " + a.sp, none)
+        if err != "" {
+            work.Error = err
+        }
+        return work, a
+    }
+    var* tx, err = db.c.db.Begin()
+    if err != "" {
+        work.Error = err
+        return work, a
+    }
+    a.owned = true
+    a.tx = tx
+    work.c = &link{db: db.c.db, tx: tx}
+    return work, a
+}
+
+fn (db *DB) atomicEnd(a *atomic, err string) string {
+    var* none []any = []
+    if a.owned {
+        if err != "" {
+            a.tx.Rollback()
+            return err
+        }
+        return a.tx.Commit()
+    }
+    if a.sp == "" {
+        return err
+    }
+    if err != "" {
+        db.execSQL("ROLLBACK TO SAVEPOINT " + a.sp, none)
+        db.execSQL("RELEASE SAVEPOINT " + a.sp, none)
+        return err
+    }
+    var* res, rerr = db.execSQL("RELEASE SAVEPOINT " + a.sp, none)
+    return rerr
+}
