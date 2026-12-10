@@ -105,14 +105,14 @@ fn (l *lexer) lexIdent(line int, col int) {
 }
 
 fn (l *lexer) lexQuotedIdent(quote byte, line int, col int) {
-    l.advance() // открывающая кавычка
+    l.advance()
     var* buf = ""
     while l.pos < len(l.src) {
         var* ch = l.advance()
         if ch == quote {
             if l.peek(0) == quote {
                 l.advance()
-                buf += str(quote)
+                buf += l.src[l.pos - 1:l.pos]
                 continue
             }
             var* t = Token{Kind: TokIdent, Text: buf, Line: line, Col: col, Quoted: true}
@@ -125,7 +125,7 @@ fn (l *lexer) lexQuotedIdent(quote byte, line int, col int) {
 }
 
 fn (l *lexer) lexString(line int, col int) {
-    l.advance() // открывающая кавычка
+    l.advance()
     var* buf = ""
     while l.pos < len(l.src) {
         var* ch = l.advance()
