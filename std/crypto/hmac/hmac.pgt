@@ -1,0 +1,39 @@
+package hmac
+
+#use (
+    "crypto/sha256"
+    "crypto"
+    "conv"
+)
+
+fn SHA256(key []byte, msg []byte) []byte {
+    var* k = key
+    if len(k) > sha256.BlockSize {
+        k = sha256.Sum256(k)
+    }
+    var* ipad = make([]byte, sha256.BlockSize)
+    var* opad = make([]byte, sha256.BlockSize)
+    for i in 0..sha256.BlockSize {
+        var* x = 0
+        if i < len(k) {
+            x = int(k[i])
+        }
+        ipad[i] = byte(x ^ 0x36)
+        opad[i] = byte(x ^ 0x5c)
+    }
+    var* inner = sha256.New()
+    inner.Write(ipad)
+    inner.Write(msg)
+    var* outer = sha256.New()
+    outer.Write(opad)
+    outer.Write(inner.Sum())
+    return outer.Sum()
+}
+
+fn SHA256String(key string, msg string) []byte {
+    return SHA256(conv.Bytes(key), conv.Bytes(msg))
+}
+
+fn Equal(a []byte, b []byte) bool {
+    return crypto.Equal(a, b)
+}

@@ -1,0 +1,138 @@
+package base64
+
+#use "conv"
+
+const stdAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+const urlAlphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+
+fn encode(b []byte, alphabet string, pad bool) string {
+    var* parts []string = []
+    var* n = len(b)
+    var* i = 0
+    var* chunk = ""
+    while i + 3 <= n {
+        var* v = (int(b[i]) << 16) | (int(b[i + 1]) << 8) | int(b[i + 2])
+        chunk += string(alphabet[(v >> 18) & 63]) + string(alphabet[(v >> 12) & 63]) + string(alphabet[(v >> 6) & 63]) + string(alphabet[v & 63])
+        i += 3
+        if len(chunk) >= 1024 {
+            parts = append(parts, chunk)
+            chunk = ""
+        }
+    }
+    var* rest = n - i
+    if rest == 1 {
+        var* v = int(b[i]) << 16
+        chunk += string(alphabet[(v >> 18) & 63]) + string(alphabet[(v >> 12) & 63])
+        if pad {
+            chunk += "=="
+        }
+    } else if rest == 2 {
+        var* v = (int(b[i]) << 16) | (int(b[i + 1]) << 8)
+        chunk += string(alphabet[(v >> 18) & 63]) + string(alphabet[(v >> 12) & 63]) + string(alphabet[(v >> 6) & 63])
+        if pad {
+            chunk += "="
+        }
+    }
+    parts = append(parts, chunk)
+    var* out = ""
+    for p in parts {
+        out += p
+    }
+    return out
+}
+
+fn value(ch char, url bool) int {
+    if ch >= 'A' && ch <= 'Z' {
+        return int(ch) - int('A')
+    }
+    if ch >= 'a' && ch <= 'z' {
+        return int(ch) - int('a') + 26
+    }
+    if ch >= '0' && ch <= '9' {
+        return int(ch) - int('0') + 52
+    }
+    if url {
+        if ch == '-' {
+            return 62
+        }
+        if ch == '_' {
+            return 63
+        }
+        return -1
+    }
+    if ch == '+' {
+        return 62
+    }
+    if ch == '/' {
+        return 63
+    }
+    return -1
+}
+
+fn decode(s string, url bool) ([]byte, string) {
+    var* n = len(s)
+    while n > 0 && s[n - 1] == '=' {
+        n--
+    }
+    if len(s) - n > 2 || (len(s) != n && len(s) % 4 != 0) {
+        return make([]byte, 0), "base64: illegal padding"
+    }
+    if n % 4 == 1 {
+        return make([]byte, 0), "base64: illegal data length"
+    }
+    var* out = make([]byte, n * 3 / 4)
+    var* o = 0
+    var* acc = 0
+    var* bits = 0
+    for i in 0..n {
+        var* v = value(s[i], url)
+        if v < 0 {
+            return make([]byte, 0), "base64: illegal character at offset " + i
+        }
+        acc = ((acc << 6) | v) & 0xFFFFFF
+        bits += 6
+        if bits >= 8 {
+            bits -= 8
+            out[o] = byte((acc >> bits) & 0xFF)
+            o++
+        }
+    }
+    if bits > 0 && (acc & ((1 << bits) - 1)) != 0 {
+        return make([]byte, 0), "base64: non-zero padding bits"
+    }
+    return out, ""
+}
+
+fn Encode(b []byte) string {
+    return encode(b, stdAlphabet, true)
+}
+
+fn Decode(s string) ([]byte, string) {
+    return decode(s, false)
+}
+
+fn URLEncode(b []byte) string {
+    return encode(b, urlAlphabet, false)
+}
+
+fn URLDecode(s string) ([]byte, string) {
+    return decode(s, true)
+}
+
+fn EncodeString(s string) string {
+    return Encode(conv.Bytes(s))
+}
+
+fn DecodeString(s string) (string, string) {
+    var* b, err = Decode(s)
+    return conv.FromBytes(b), err
+}
+
+fn URLEncodeString(s string) string {
+    return URLEncode(conv.Bytes(s))
+}
+
+fn URLDecodeString(s string) (string, string) {
+    var* b, err = URLDecode(s)
+    return conv.FromBytes(b), err
+}

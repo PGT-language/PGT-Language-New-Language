@@ -1,0 +1,78 @@
+package crypto
+
+#use (
+    "unsafe"
+    "c"
+)
+
+const hexDigits = "0123456789abcdef"
+
+fn RandomBytes(n int) ([]byte, string) {
+    var* out = make([]byte, n)
+    if n <= 0 {
+        return out, ""
+    }
+    var* fd = c.Open("/dev/urandom", 0, 0)
+    if fd < 0 {
+        return out, "crypto: cannot open /dev/urandom"
+    }
+    var* got = 0
+    for got < n {
+        var* r = c.Read(fd, unsafe.Add(unsafe.BytesData(out), int64(got)), int64(n - got))
+        if r <= 0 {
+            c.Close(fd)
+            return out, "crypto: cannot read random bytes"
+        }
+        got += int(r)
+    }
+    c.Close(fd)
+    return out, ""
+}
+
+fn Equal(a []byte, b []byte) bool {
+    if len(a) != len(b) {
+        return false
+    }
+    var* diff = 0
+    for i in 0..len(a) {
+        diff = diff | (int(a[i]) ^ int(b[i]))
+    }
+    return diff == 0
+}
+
+fn Hex(b []byte) string {
+    var* out = ""
+    for x in b {
+        out += string(hexDigits[int(x) / 16]) + string(hexDigits[int(x) % 16])
+    }
+    return out
+}
+
+fn hexValue(ch char) int {
+    if ch >= '0' && ch <= '9' {
+        return int(ch) - int('0')
+    }
+    if ch >= 'a' && ch <= 'f' {
+        return int(ch) - int('a') + 10
+    }
+    if ch >= 'A' && ch <= 'F' {
+        return int(ch) - int('A') + 10
+    }
+    return -1
+}
+
+fn FromHex(s string) ([]byte, string) {
+    if len(s) % 2 != 0 {
+        return make([]byte, 0), "crypto: odd length hex string"
+    }
+    var* out = make([]byte, len(s) / 2)
+    for i in 0..len(out) {
+        var* hi = hexValue(s[2 * i])
+        var* lo = hexValue(s[2 * i + 1])
+        if hi < 0 || lo < 0 {
+            return make([]byte, 0), "crypto: invalid hex character"
+        }
+        out[i] = byte(hi * 16 + lo)
+    }
+    return out, ""
+}

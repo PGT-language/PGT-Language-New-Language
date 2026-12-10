@@ -1,0 +1,212 @@
+package uuid
+
+#use (
+    "strings"
+    "crypto"
+    "time"
+)
+
+struct UUID {
+    b []byte
+}
+
+var* lastMs int64 = 0
+var* seq int = 0
+
+fn Nil() UUID {
+    return UUID{b: make([]byte, 16)}
+}
+
+fn Max() UUID {
+    var* b = make([]byte, 16)
+    for i in 0..16 {
+        b[i] = 0xFF
+    }
+    return UUID{b: b}
+}
+
+fn FromBytes(b []byte) (UUID, string) {
+    if len(b) != 16 {
+        return Nil(), "uuid: need 16 bytes, got " + len(b)
+    }
+    var* out = make([]byte, 16)
+    for i in 0..16 {
+        out[i] = b[i]
+    }
+    return UUID{b: out}, ""
+}
+
+fn NewV4() (UUID, string) {
+    var* b, err = crypto.RandomBytes(16)
+    if err != "" {
+        return Nil(), "uuid: " + err
+    }
+    b[6] = byte((int(b[6]) & 0x0F) | 0x40)
+    b[8] = byte((int(b[8]) & 0x3F) | 0x80)
+    return UUID{b: b}, ""
+}
+
+fn NewV7() (UUID, string) {
+    var* b, err = crypto.RandomBytes(16)
+    if err != "" {
+        return Nil(), "uuid: " + err
+    }
+    var* ms = time.NowMs()
+    if ms <= lastMs {
+        ms = lastMs
+        seq++
+        if seq > 0xFFF {
+            ms++
+            seq = 0
+        }
+    } else {
+        seq = (int(b[6]) & 0x07) << 8 | int(b[7])
+    }
+    lastMs = ms
+    for i in 0..6 {
+        b[i] = byte((ms >> int64(40 - 8 * i)) & 0xFF)
+    }
+    b[6] = byte(0x70 | ((seq >> 8) & 0x0F))
+    b[7] = byte(seq & 0xFF)
+    b[8] = byte((int(b[8]) & 0x3F) | 0x80)
+    return UUID{b: b}, ""
+}
+
+fn New() UUID {
+    var* u, err = NewV4()
+    if err != "" {
+        panic(err)
+    }
+    return u
+}
+
+fn NewString() string {
+    return New().String()
+}
+
+fn Must(u UUID, err string) UUID {
+    if err != "" {
+        panic(err)
+    }
+    return u
+}
+
+fn hexValue(ch char) int {
+    if ch >= '0' && ch <= '9' {
+        return int(ch) - int('0')
+    }
+    if ch >= 'a' && ch <= 'f' {
+        return int(ch) - int('a') + 10
+    }
+    if ch >= 'A' && ch <= 'F' {
+        return int(ch) - int('A') + 10
+    }
+    return -1
+}
+
+fn Parse(s string) (UUID, string) {
+    var* t = s
+    if len(t) > 9 && strings.EqualFold(t[0:9], "urn:uuid:") {
+        t = t[9:len(t)]
+    } else if len(t) > 2 && t[0] == '{' && t[len(t) - 1] == '}' {
+        t = t[1:len(t) - 1]
+    }
+    var* hex = ""
+    if len(t) == 36 {
+        if t[8] != '-' || t[13] != '-' || t[18] != '-' || t[23] != '-' {
+            return Nil(), "uuid: invalid format: " + s
+        }
+        hex = t[0:8] + t[9:13] + t[14:18] + t[19:23] + t[24:36]
+    } else if len(t) == 32 {
+        hex = t
+    } else {
+        return Nil(), "uuid: invalid length: " + s
+    }
+    var* b = make([]byte, 16)
+    for i in 0..16 {
+        var* hi = hexValue(hex[2 * i])
+        var* lo = hexValue(hex[2 * i + 1])
+        if hi < 0 || lo < 0 {
+            return Nil(), "uuid: invalid character: " + s
+        }
+        b[i] = byte(hi * 16 + lo)
+    }
+    return UUID{b: b}, ""
+}
+
+fn MustParse(s string) UUID {
+    return Must(Parse(s))
+}
+
+fn Validate(s string) bool {
+    var* _, err = Parse(s)
+    return err == ""
+}
+
+fn (u UUID) bytes() []byte {
+    if len(u.b) != 16 {
+        return make([]byte, 16)
+    }
+    return u.b
+}
+
+fn (u UUID) String() string {
+    var* h = crypto.Hex(u.bytes())
+    return h[0:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:32]
+}
+
+fn (u UUID) URN() string {
+    return "urn:uuid:" + u.String()
+}
+
+fn (u UUID) Bytes() []byte {
+    var* out = make([]byte, 16)
+    var* b = u.bytes()
+    for i in 0..16 {
+        out[i] = b[i]
+    }
+    return out
+}
+
+fn (u UUID) Version() int {
+    return int(u.bytes()[6]) >> 4
+}
+
+fn (u UUID) IsNil() bool {
+    for x in u.bytes() {
+        if x != 0 {
+            return false
+        }
+    }
+    return true
+}
+
+fn (u UUID) Equal(v UUID) bool {
+    return crypto.Equal(u.bytes(), v.bytes())
+}
+
+fn (u UUID) Compare(v UUID) int {
+    var* a = u.bytes()
+    var* b = v.bytes()
+    for i in 0..16 {
+        if a[i] < b[i] {
+            return -1
+        }
+        if a[i] > b[i] {
+            return 1
+        }
+    }
+    return 0
+}
+
+fn (u UUID) Time() int64 {
+    if u.Version() != 7 {
+        return 0
+    }
+    var* b = u.bytes()
+    var* ms int64 = 0
+    for i in 0..6 {
+        ms = (ms << 8) | int64(b[i])
+    }
+    return ms
+}

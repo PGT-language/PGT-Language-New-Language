@@ -1,0 +1,27 @@
+package conv
+
+#use (
+    "unsafe"
+    "c"
+)
+
+fn Bytes(s string) []byte {
+    var* n = len(s)
+    var* out = make([]byte, n)
+    if n > 0 {
+        unsafe.Copy(unsafe.BytesData(out), unsafe.StringData(s), int64(n))
+    }
+    return out
+}
+
+fn FromBytes(b []byte) string {
+    var* n = len(b)
+    if n == 0 {
+        return ""
+    }
+    var* p = c.Calloc(1, int64(n) + 1)
+    unsafe.Copy(p, unsafe.BytesData(b), int64(n))
+    var* s = c.GoString(p)
+    c.Free(p)
+    return s
+}

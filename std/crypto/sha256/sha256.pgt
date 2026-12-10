@@ -1,0 +1,169 @@
+package sha256
+
+#use (
+    "crypto"
+    "conv"
+)
+
+const Size = 32
+const BlockSize = 64
+const mask uint64 = 0xFFFFFFFF
+
+var* k []uint64 = [
+    0x428a2f98, 0x71374491, 0xb5c0fbcf, 0xe9b5dba5, 0x3956c25b, 0x59f111f1, 0x923f82a4, 0xab1c5ed5,
+    0xd807aa98, 0x12835b01, 0x243185be, 0x550c7dc3, 0x72be5d74, 0x80deb1fe, 0x9bdc06a7, 0xc19bf174,
+    0xe49b69c1, 0xefbe4786, 0x0fc19dc6, 0x240ca1cc, 0x2de92c6f, 0x4a7484aa, 0x5cb0a9dc, 0x76f988da,
+    0x983e5152, 0xa831c66d, 0xb00327c8, 0xbf597fc7, 0xc6e00bf3, 0xd5a79147, 0x06ca6351, 0x14292967,
+    0x27b70a85, 0x2e1b2138, 0x4d2c6dfc, 0x53380d13, 0x650a7354, 0x766a0abb, 0x81c2c92e, 0x92722c85,
+    0xa2bfe8a1, 0xa81a664b, 0xc24b8b70, 0xc76c51a3, 0xd192e819, 0xd6990624, 0xf40e3585, 0x106aa070,
+    0x19a4c116, 0x1e376c08, 0x2748774c, 0x34b0bcb5, 0x391c0cb3, 0x4ed8aa4a, 0x5b9cca4f, 0x682e6ff3,
+    0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208, 0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2
+]
+
+struct Digest {
+    h []uint64
+    buf []byte
+    nbuf int
+    length uint64
+}
+
+fn New() *Digest {
+    var* d = &Digest{}
+    d.Reset()
+    return d
+}
+
+fn (d *Digest) Reset() {
+    var* h []uint64 = [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
+    d.h = h
+    d.buf = make([]byte, BlockSize)
+    d.nbuf = 0
+    d.length = 0
+}
+
+fn rotr(x uint64, n uint64) uint64 {
+    return ((x >> n) | (x << (32 - n))) & mask
+}
+
+fn (d *Digest) block(p []byte, off int) {
+    var* w = make([]uint64, 64)
+    for i in 0..16 {
+        var* j = off + i * 4
+        w[i] = (uint64(p[j]) << 24) | (uint64(p[j + 1]) << 16) | (uint64(p[j + 2]) << 8) | uint64(p[j + 3])
+    }
+    for i in 16..64 {
+        var* x = w[i - 15]
+        var* y = w[i - 2]
+        var* s0 = rotr(x, 7) ^ rotr(x, 18) ^ (x >> 3)
+        var* s1 = rotr(y, 17) ^ rotr(y, 19) ^ (y >> 10)
+        w[i] = (w[i - 16] + s0 + w[i - 7] + s1) & mask
+    }
+    var* a = d.h[0]
+    var* b = d.h[1]
+    var* c = d.h[2]
+    var* dd = d.h[3]
+    var* e = d.h[4]
+    var* f = d.h[5]
+    var* g = d.h[6]
+    var* hh = d.h[7]
+    for i in 0..64 {
+        var* bigS1 = rotr(e, 6) ^ rotr(e, 11) ^ rotr(e, 25)
+        var* ch = (e & f) ^ ((e ^ mask) & g)
+        var* t1 = (hh + bigS1 + ch + k[i] + w[i]) & mask
+        var* bigS0 = rotr(a, 2) ^ rotr(a, 13) ^ rotr(a, 22)
+        var* maj = (a & b) ^ (a & c) ^ (b & c)
+        var* t2 = (bigS0 + maj) & mask
+        hh = g
+        g = f
+        f = e
+        e = (dd + t1) & mask
+        dd = c
+        c = b
+        b = a
+        a = (t1 + t2) & mask
+    }
+    d.h[0] = (d.h[0] + a) & mask
+    d.h[1] = (d.h[1] + b) & mask
+    d.h[2] = (d.h[2] + c) & mask
+    d.h[3] = (d.h[3] + dd) & mask
+    d.h[4] = (d.h[4] + e) & mask
+    d.h[5] = (d.h[5] + f) & mask
+    d.h[6] = (d.h[6] + g) & mask
+    d.h[7] = (d.h[7] + hh) & mask
+}
+
+fn (d *Digest) Write(p []byte) int {
+    var* n = len(p)
+    d.length += uint64(n)
+    var* i = 0
+    if d.nbuf > 0 {
+        for i < n && d.nbuf < BlockSize {
+            d.buf[d.nbuf] = p[i]
+            d.nbuf++
+            i++
+        }
+        if d.nbuf == BlockSize {
+            d.block(d.buf, 0)
+            d.nbuf = 0
+        }
+    }
+    for n - i >= BlockSize {
+        d.block(p, i)
+        i += BlockSize
+    }
+    for i < n {
+        d.buf[d.nbuf] = p[i]
+        d.nbuf++
+        i++
+    }
+    return n
+}
+
+fn (d *Digest) WriteString(s string) int {
+    return d.Write(conv.Bytes(s))
+}
+
+fn (d *Digest) Sum() []byte {
+    var* h []uint64 = []
+    for x in d.h {
+        h = append(h, x)
+    }
+    var* buf = make([]byte, BlockSize)
+    for i in 0..d.nbuf {
+        buf[i] = d.buf[i]
+    }
+    var* tmp = &Digest{h: h, buf: buf, nbuf: d.nbuf, length: d.length}
+    var* bits = d.length * 8
+    var* padLen = 56 - d.nbuf
+    if d.nbuf >= 56 {
+        padLen = 120 - d.nbuf
+    }
+    var* pad = make([]byte, padLen + 8)
+    pad[0] = 0x80
+    for i in 0..8 {
+        pad[padLen + i] = byte((bits >> uint64(56 - 8 * i)) & 0xFF)
+    }
+    tmp.Write(pad)
+    var* out = make([]byte, Size)
+    for i in 0..8 {
+        out[4 * i] = byte((tmp.h[i] >> 24) & 0xFF)
+        out[4 * i + 1] = byte((tmp.h[i] >> 16) & 0xFF)
+        out[4 * i + 2] = byte((tmp.h[i] >> 8) & 0xFF)
+        out[4 * i + 3] = byte(tmp.h[i] & 0xFF)
+    }
+    return out
+}
+
+fn Sum256(data []byte) []byte {
+    var* d = New()
+    d.Write(data)
+    return d.Sum()
+}
+
+fn SumString(s string) []byte {
+    return Sum256(conv.Bytes(s))
+}
+
+fn Hex(s string) string {
+    return crypto.Hex(SumString(s))
+}
