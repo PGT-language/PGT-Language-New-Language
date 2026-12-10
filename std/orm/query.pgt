@@ -1,0 +1,313 @@
+package orm
+
+#use (
+    "reflect"
+    "strings"
+)
+
+fn isDigits(s string) bool {
+    if len(s) == 0 {
+        return false
+    }
+    for ch in s {
+        if ch < '0' || ch > '9' {
+            return false
+        }
+    }
+    return true
+}
+
+fn pkClause(value any, kind int) clause {
+    var* v = value
+    switch s = value.(type) {
+        case string {
+            if isDigits(s) {
+                v = parseInt64(s)
+            }
+        }
+    }
+    return clause{pk: true, args: [v], kind: kind}
+}
+
+fn eqOp(neg bool) string {
+    return neg ? " <> ?" : " = ?"
+}
+
+fn eqClauseFor(col string, v any, neg bool, outExpr *string, outArgs *[]any) {
+    var* part = ""
+    if v == nil {
+        part = quote(col) + (neg ? " IS NOT NULL" : " IS NULL")
+    } else if isArrayArg(v) {
+        part = quote(col) + (neg ? " NOT IN ?" : " IN ?")
+        *outArgs = append(*outArgs, v)
+    } else {
+        part = quote(col) + eqOp(neg)
+        *outArgs = append(*outArgs, v)
+    }
+    if *outExpr != "" {
+        *outExpr += " AND "
+    }
+    *outExpr += part
+}
+
+fn condClauses(query any, args []any, kind int) []clause {
+    var* out []clause = []
+    var* neg = kind == kindNot
+    var* k = kind == kindNot ? kindAnd : kind
+    switch q = query.(type) {
+        case nil {
+            return out
+        }
+        case string {
+            if len(args) == 0 && isDigits(q) {
+                out = append(out, pkClause(q, kind))
+            } else {
+                out = append(out, clause{expr: q, args: copyAnys(args), kind: kind})
+            }
+            return out
+        }
+        case map[string]any {
+            var* expr = ""
+            var* cargs []any = []
+            for key, v in q {
+                eqClauseFor(key, v, neg, &expr, &cargs)
+            }
+            if expr != "" {
+                out = append(out, clause{expr: expr, args: cargs, kind: k})
+            }
+            return out
+        }
+    }
+    var* kd = reflect.Kind(query)
+    if kd == reflect.KindStruct || kd == reflect.KindPointer {
+        var* tg = parseTarget(query)
+        if tg.kind == tgSingle {
+            var* expr = ""
+            var* cargs []any = []
+            for f in tg.schema.Fields {
+                if !f.isZero(tg.base) {
+                    eqClauseFor(f.Col, f.get(tg.base), neg, &expr, &cargs)
+                }
+            }
+            if expr != "" {
+                out = append(out, clause{expr: expr, args: cargs, kind: k})
+            }
+            return out
+        }
+    }
+    out = append(out, pkClause(query, kind))
+    return out
+}
+
+fn expandArgs(expr string, args []any) (string, []any) {
+    var* cs = chars(expr)
+    var* out = ""
+    var* flat []any = []
+    var* idx = 0
+    for i in 0..len(cs) {
+        var* ch = cs[i]
+        if ch != '?' || idx >= len(args) {
+            out += string(ch)
+            continue
+        }
+        var* a = args[idx]
+        idx++
+        if !isArrayArg(a) {
+            out += "?"
+            flat = append(flat, a)
+            continue
+        }
+        var* n = reflect.Len(a)
+        if n == 0 {
+            out += "NULL"
+            continue
+        }
+        var* inner = ""
+        for j in 0..n {
+            if j > 0 {
+                inner += ","
+            }
+            inner += "?"
+            flat = append(flat, reflect.Index(a, j))
+        }
+        var* before = len(out) - 1
+        for before >= 0 && out[before] == ' ' {
+            before--
+        }
+        var* after = i + 1
+        while after < len(cs) && cs[after] == ' ' {
+            after++
+        }
+        if before >= 0 && out[before] == '(' && after < len(cs) && cs[after] == ')' {
+            out += inner
+        } else {
+            out += "(" + inner + ")"
+        }
+    }
+    return out, flat
+}
+
+fn (db *DB) tableName(sch *Schema) string {
+    if db.st.table != "" {
+        return db.st.table
+    }
+    if sch != nil {
+        return sch.Table
+    }
+    return ""
+}
+
+fn quoteTable(name string) string {
+    if contains(name, " ") || contains(name, ".") || contains(name, "(") || contains(name, "\"") {
+        return name
+    }
+    return quote(name)
+}
+
+fn (db *DB) scopeSchema(dest *Schema) *Schema {
+    if db.st.hasModel {
+        var* tg = parseTarget(db.st.model)
+        if tg.schema != nil {
+            return tg.schema
+        }
+    }
+    return dest
+}
+
+fn pkExpr(sch *Schema, table string, cl clause, neg bool) (string, []any) {
+    var* col = quote("id")
+    if sch != nil && sch.PK != nil {
+        col = quote(sch.PK.Col)
+    }
+    if table != "" {
+        col = quoteTable(table) + "." + col
+    }
+    var* v = cl.args[0]
+    if isArrayArg(v) {
+        var* n = reflect.Len(v)
+        if n == 0 {
+            return neg ? "1 = 1" : "1 = 0", []
+        }
+        var* flat []any = []
+        var* inner = ""
+        for j in 0..n {
+            if j > 0 {
+                inner += ","
+            }
+            inner += "?"
+            flat = append(flat, reflect.Index(v, j))
+        }
+        return col + (neg ? " NOT IN (" : " IN (") + inner + ")", flat
+    }
+    return col + eqOp(neg), [v]
+}
+
+fn renderClauses(cs []clause, sch *Schema, table string) (string, []any) {
+    var* out = ""
+    var* all []any = []
+    for i in 0..len(cs) {
+        var* cl = cs[i]
+        var* text = ""
+        var* cargs []any = []
+        if cl.pk {
+            text, cargs = pkExpr(sch, table, cl, cl.kind == kindNot)
+        } else {
+            text, cargs = expandArgs(cl.expr, cl.args)
+            if cl.kind == kindNot {
+                text = "NOT (" + text + ")"
+            } else if contains(lower(text), " or ") && !startsWith(text, "(") {
+                text = "(" + text + ")"
+            }
+        }
+        if i > 0 {
+            out += cl.kind == kindOr ? " OR " : " AND "
+        }
+        out += text
+        for a in cargs {
+            all = append(all, a)
+        }
+    }
+    return out, all
+}
+
+fn (db *DB) whereSQL(sch *Schema, extra string) (string, []any) {
+    var* msch = db.scopeSchema(sch)
+    var* table = db.tableName(msch)
+    var* text, args = renderClauses(db.st.wheres, msch, table)
+    var* scope = ""
+    if msch != nil && msch.Deleted != nil && !db.st.unscoped {
+        scope = quoteTable(table) + "." + quote(msch.Deleted.Col) + " = 0"
+    }
+    if extra != "" {
+        scope = scope == "" ? extra : scope + " AND " + extra
+    }
+    if text != "" && scope != "" {
+        if len(db.st.wheres) > 1 {
+            text = "(" + text + ")"
+        }
+        text += " AND " + scope
+    } else if scope != "" {
+        text = scope
+    }
+    if text == "" {
+        return "", args
+    }
+    return " WHERE " + text, args
+}
+
+fn (db *DB) buildSelect(sch *Schema, columns string, forCount bool) (string, []any, string) {
+    var* msch = db.scopeSchema(sch)
+    var* table = db.tableName(msch)
+    if table == "" {
+        return "", [], ErrNoModel
+    }
+    var* args []any = []
+    var* cols = columns
+    if cols == "" {
+        if len(db.st.selects) > 0 {
+            cols = strings.Join(db.st.selects, ", ")
+        } else if len(db.st.joins) > 0 {
+            cols = quoteTable(table) + ".*"
+        } else {
+            cols = "*"
+        }
+    }
+    var* q = "SELECT " + (db.st.distinct && columns == "" ? "DISTINCT " : "") + cols + " FROM " + quoteTable(table)
+    for j in db.st.joins {
+        var* jt, ja = expandArgs(j.expr, j.args)
+        q += " " + jt
+        for a in ja {
+            args = append(args, a)
+        }
+    }
+    var* w, wa = db.whereSQL(sch, "")
+    q += w
+    for a in wa {
+        args = append(args, a)
+    }
+    if len(db.st.groups) > 0 {
+        q += " GROUP BY " + strings.Join(db.st.groups, ", ")
+    }
+    if len(db.st.havings) > 0 {
+        var* ht, ha = renderClauses(db.st.havings, nil, "")
+        q += " HAVING " + ht
+        for a in ha {
+            args = append(args, a)
+        }
+    }
+    if !forCount {
+        if len(db.st.orders) > 0 {
+            q += " ORDER BY " + strings.Join(db.st.orders, ", ")
+        }
+        if db.st.limit >= 0 {
+            q += " LIMIT " + db.st.limit
+        }
+        if db.st.offset > 0 {
+            if db.st.limit < 0 {
+                q += " LIMIT -1"
+            }
+            q += " OFFSET " + db.st.offset
+        }
+    }
+    return q, args, ""
+}
