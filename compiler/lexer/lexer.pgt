@@ -252,6 +252,9 @@ fn (l *Lexer) lexDirective() token.Token {
         l.advance()
     }
     var* word = l.src[start:l.pos]
+    if word == "link" {
+        return token.Token{Kind: token.KwLink, Text: "#link", Line: line, Col: col}
+    }
     if word != "use" {
         l.fail("unknown directive '#" + word + "'", line, col)
     }

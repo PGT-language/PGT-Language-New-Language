@@ -314,6 +314,7 @@ struct Function {
 struct Field {
     Name string
     Type *TypeExpr
+    Tag string
     Line int
     Col int
 }
@@ -346,6 +347,12 @@ struct Import {
     Col int
 }
 
+struct Link {
+    Lib string
+    Line int
+    Col int
+}
+
 struct TopBlock {
     IsC bool
     Text string
@@ -358,6 +365,7 @@ struct Program {
     File string
     Package string
     Imports []*Import
+    Links []*Link
     Functions []*Function
     Structs []*StructDecl
     Interfaces []*InterfaceDecl

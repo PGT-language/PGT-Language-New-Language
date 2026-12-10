@@ -384,7 +384,7 @@ fn (g *Gen) typeDesc(t *Type) string {
             if i > 0 {
                 items = items + ", "
             }
-            items = items + "%pgt.fielddesc { ptr " + g.strLit(f.Name) + ", ptr " + g.typeDesc(f.Type) + ", i64 " + offset + " }"
+            items = items + "%pgt.fielddesc { ptr " + g.strLit(f.Name) + ", ptr " + g.typeDesc(f.Type) + ", i64 " + offset + ", ptr " + g.strLit(f.Tag) + " }"
         }
         nfields = len(t.St.Fields)
         if nfields > 0 {

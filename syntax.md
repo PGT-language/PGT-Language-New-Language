@@ -621,6 +621,25 @@ p.Move(5)
 fmt.Println(p, p.Sum())
 ```
 
+### Теги полей
+
+После типа поля можно написать строку — тег, как в Go. Тег относится ко всем полям группы (`A, B string "tag"`), должен стоять на той же строке и читается во время выполнения через `std/reflect`:
+
+```pgt
+#use "reflect"
+
+struct User {
+    ID    int64  `orm:"primaryKey" json:"id"`
+    Email string `orm:"unique;not null"`
+}
+
+var* u = User{}
+var* tag = reflect.FieldTag(u, 0)
+fmt.Println(reflect.TagGet(tag, "orm"))
+```
+
+`reflect.FieldTag(v, i)` возвращает тег целиком (пустая строка, если тега нет), `reflect.TagGet(tag, key)` — значение по ключу в формате `key:"value" key2:"value2"`, `reflect.TagLookup(tag, key)` — то же плюс признак, что ключ найден.
+
 ## Указатели
 
 ```pgt
@@ -780,6 +799,14 @@ API `reflect`: `TypeOf(a) *Type`, `Kind(a) int`, `TypeName(a) string`, `Int`, `F
 `#use "unsafe"`. Сырая память через `*byte`: `Add(p, n)` смещение в байтах, `Alloc(size, drop)` управляемый блок, `Copy(dst, src, n)`, `Addr(p) int64`, `Sizeof(a any) int64`, `TypeOf(a any) *byte` и `DataOf(a any) *byte` (описатель типа и указатель на данные значения в `any`), `MakeAny(data, desc) any`, `CallPtr(f, arg)` вызов функции по указателю, `StringAt`/`StringData`, `BytesAt(p, n)`/`BytesData(b)`.
 
 Загрузка и запись по адресу: `LoadInt`, `LoadInt64`, `LoadFloat`, `LoadChar`, `LoadByte`, `LoadBool`, `LoadString`, `LoadPtr` и `StoreX` для тех же типов. Правило учёта ссылок: загрузка управляемого значения (`string`, указатель) возвращает обычный результат вызова (компилятор сам удерживает и освобождает его), поэтому ячейка памяти сохраняет собственную ссылку; запись удерживает новое значение и освобождает старое, хранившееся в ячейке. Ячейка должна быть инициализирована (нулями или корректным значением).
+
+Директива `#link "имя"` на верхнем уровне файла линкует программу с системной C-библиотекой (`-lимя`), так пакет может объявить `extern fn` из этой библиотеки. Директива действует на всю программу, в которую попал файл; повторы убираются. Имя — только буквы, цифры и `_ . + -`, без `-` в начале.
+
+```pgt
+#link "sqlite3"
+
+extern fn sqlite3_libversion_number() int
+```
 
 Временный механизм (будет заменён при самохостинге): `extern fn` с именем `pgt_i_<операция>[_<суффикс>]` компилятор не вызывает как C-функцию, а раскладывает в инструкции (`add`, `load`, `store`, `copy`, `alloc`, `call1`, `desc`, `data`, `mkany`, `ptoi`, `cast`); типы параметров и результата берутся из объявления, для таких функций разрешены параметры типа `any`.
 

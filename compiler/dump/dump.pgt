@@ -443,11 +443,22 @@ fn before(a *Node, b *Node) bool {
     return a.Col < b.Col
 }
 
+fn fieldLabel(f *ast.Field) string {
+    var* label = f.Name + " " + f.Type.Text()
+    if len(f.Tag) > 0 {
+        label = label + " " + quote(f.Tag, '"')
+    }
+    return label
+}
+
 fn program(p *ast.Program) *Node {
     var* root = newNode("Program", "package " + p.Package, 1, 1)
     var* kids []*Node
     for imp in p.Imports {
         kids = append(kids, newNode("Import", "#use " + quote(imp.Path, '"'), imp.Line, imp.Col))
+    }
+    for l in p.Links {
+        kids = append(kids, newNode("Link", "#link " + quote(l.Lib, '"'), l.Line, l.Col))
     }
     for g in p.Globals {
         kids = append(kids, varDecl(g))
@@ -455,7 +466,7 @@ fn program(p *ast.Program) *Node {
     for s in p.Structs {
         var* n = newNode("Struct", "struct " + s.Name, s.Line, s.Col)
         for f in s.Fields {
-            n.Kids = append(n.Kids, newNode("Field", f.Name + " " + f.Type.Text(), f.Line, f.Col))
+            n.Kids = append(n.Kids, newNode("Field", fieldLabel(f), f.Line, f.Col))
         }
         kids = append(kids, n)
     }

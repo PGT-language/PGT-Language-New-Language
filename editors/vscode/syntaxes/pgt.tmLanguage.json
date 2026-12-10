@@ -128,7 +128,7 @@
     "directives": {
       "patterns": [
         {
-          "match": "#use\\b",
+          "match": "#(use|link)\\b",
           "name": "keyword.control.import.pgt"
         },
         {

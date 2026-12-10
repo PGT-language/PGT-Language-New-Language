@@ -520,7 +520,7 @@ fn (g *Gen) resolveTypeBodies(pkg *loader.Package) {
                     return
                 }
                 var* t = g.resolveType(f.Type, false)
-                st.Fields = append(st.Fields, &FieldInfo{Name: f.Name, Type: t})
+                st.Fields = append(st.Fields, &FieldInfo{Name: f.Name, Type: t, Tag: f.Tag})
                 if len(body) > 0 {
                     body = body + ", "
                 }
@@ -1008,7 +1008,7 @@ fn Generate(ws *loader.Workspace) (string, Error) {
     out.Write("; PGT module\n")
     out.Write("%pgt.array = type { ptr, i64, i64, ptr }\n")
     out.Write("%pgt.iface = type { ptr, ptr }\n")
-    out.Write("%pgt.fielddesc = type { ptr, ptr, i64 }\n")
+    out.Write("%pgt.fielddesc = type { ptr, ptr, i64, ptr }\n")
     out.Write("%pgt.typedesc = type { i32, i32, ptr, ptr, i64, ptr, ptr, ptr }\n")
     out.Write(g.typeDecls.String())
     out.Write(g.globals.String())

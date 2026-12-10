@@ -62,6 +62,22 @@ fn decodeStatus(status int) int {
     return 128 + status % 128
 }
 
+fn linkFlags(ws *loader.Workspace) string {
+    var* seen = map[string]bool{}
+    var* flags = ""
+    for pkg in ws.Packages {
+        for prog in pkg.Programs {
+            for l in prog.Links {
+                if !has(seen, l.Lib) {
+                    seen[l.Lib] = true
+                    flags = flags + " " + shellQuote("-l" + l.Lib)
+                }
+            }
+        }
+    }
+    return flags
+}
+
 fn Build(opts *BuildOptions) int {
     var* ws, lerr = loader.Load(opts.Input)
     if len(lerr.Msg) > 0 {
@@ -132,7 +148,7 @@ fn Build(opts *BuildOptions) int {
             fmt.Eprintln("pgt: error: cannot find the standard library bundle libpgtstd.a (run compiler/stdlib/build.sh or set PGT_STDLIB)")
             return 1
         }
-        cmd = "clang " + opt + " -w -x ir " + shellQuote(llPath) + " -x none " + shellQuote(stdLib) + " " + shellQuote(runtimeLib) + " -lm -o " + shellQuote(output)
+        cmd = "clang " + opt + " -w -x ir " + shellQuote(llPath) + " -x none " + shellQuote(stdLib) + " " + shellQuote(runtimeLib) + linkFlags(ws) + " -lm -o " + shellQuote(output)
     }
     var* rc = os.Run(cmd)
     os.Remove(llPath)

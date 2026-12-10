@@ -216,6 +216,9 @@ fn (p *Parser) parseProgram() *ast.Program {
             case token.KwStruct {
                 prog.Structs = append(prog.Structs, p.parseStruct())
             }
+            case token.KwLink {
+                p.parseLink(prog)
+            }
             case token.KwInterface {
                 prog.Interfaces = append(prog.Interfaces, p.parseInterface())
             }
@@ -283,6 +286,35 @@ fn (p *Parser) parseProgram() *ast.Program {
         i++
     }
     return prog
+}
+
+fn validLibName(name string) bool {
+    if len(name) == 0 || name[0] == '-' {
+        return false
+    }
+    var* i = 0
+    while i < len(name) {
+        var* c = name[i]
+        var* ok = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_' || c == '.' || c == '+' || c == '-'
+        if !ok {
+            return false
+        }
+        i++
+    }
+    return true
+}
+
+fn (p *Parser) parseLink(prog *ast.Program) {
+    p.advance()
+    var* lib = p.expect(token.String, "after '#link'")
+    if p.failed {
+        return
+    }
+    if !validLibName(lib.Text) {
+        p.fail("invalid library name \"" + lib.Text + "\" in '#link'", lib.Line, lib.Col)
+        return
+    }
+    prog.Links = append(prog.Links, &ast.Link{Lib: lib.Text, Line: lib.Line, Col: lib.Col})
 }
 
 fn (p *Parser) parseImports(prog *ast.Program) {
@@ -500,8 +532,13 @@ fn (p *Parser) parseStruct() *ast.StructDecl {
             }
         }
         var* type = p.parseType("as the field type")
+        var* tag = ""
+        if p.check(token.String) && !p.atLineStart() {
+            tag = p.advance().Text
+        }
         for f in group {
             f.Type = type
+            f.Tag = tag
             decl.Fields = append(decl.Fields, f)
         }
         p.accept(token.Semi)
