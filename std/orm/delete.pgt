@@ -1,0 +1,84 @@
+package orm
+
+#use "time"
+
+fn (db *DB) Delete(value any, conds ...any) *DB {
+    var* n = db.clone()
+    if n.Error != "" {
+        return n
+    }
+    var* tg *target
+    if value != nil {
+        tg = parseTarget(value)
+        if tg.err != "" {
+            return n.fail(tg.err)
+        }
+    } else {
+        tg = n.modelTarget()
+    }
+    var* msch *Schema = nil
+    if tg != nil {
+        msch = tg.schema
+    }
+    msch = n.scopeSchema(msch)
+    var* table = n.tableName(msch)
+    if table == "" {
+        return n.fail(ErrNoModel)
+    }
+    addConds(n, conds)
+    var* pc, hasPK = pkValueClause(tg)
+    if hasPK {
+        n.st.wheres = append(n.st.wheres, pc)
+    }
+    if len(n.st.wheres) == 0 && !n.st.allowGlobal {
+        return n.fail(ErrMissingWhere)
+    }
+    var* work, a = n.atomicBegin()
+    if work.Error != "" {
+        return n.fail(work.Error)
+    }
+    var* err = work.deleteTx(msch, table, tg)
+    n.RowsAffected = work.RowsAffected
+    n.Error = work.atomicEnd(a, err)
+    return n
+}
+
+fn (db *DB) deleteTx(msch *Schema, table string, tg *target) string {
+    var* sess = db.session()
+    var* err = ""
+    if tg != nil {
+        for i in 0..tg.count() {
+            err = callBeforeDelete(sess, modelAny(tg.schema, tg.elem(i)))
+            if err != "" {
+                return err
+            }
+        }
+    }
+    var* w, wa = db.whereSQL(msch, "")
+    var* q = ""
+    var* args []any = []
+    if msch != nil && msch.Deleted != nil && !db.st.unscoped {
+        q = "UPDATE " + quoteTable(table) + " SET " + quote(msch.Deleted.Col) + " = ?"
+        args = [time.Now()]
+    } else {
+        q = "DELETE FROM " + quoteTable(table)
+    }
+    q += w
+    for x in wa {
+        args = append(args, x)
+    }
+    var* res, eerr = db.execSQL(q, args)
+    if eerr != "" {
+        return eerr
+    }
+    db.RowsAffected = res.RowsAffected
+    if tg != nil {
+        for i in 0..tg.count() {
+            err = callAfterDelete(sess, modelAny(tg.schema, tg.elem(i)))
+            if err != "" {
+                return err
+            }
+        }
+    }
+    return ""
+}

@@ -215,13 +215,8 @@ fn (db *DB) Save(value any) *DB {
 }
 
 fn (db *DB) saveOne(sch *Schema, base *byte) string {
-    var* m = modelAny(sch, base)
-    var* one = db.session()
-    one.st.hasModel = true
-    one.st.model = m
-    if m == nil || sch.PK == nil || sch.PK.isZero(base) {
-        var* res = db.session().createPtr(sch, base)
-        return res
+    if sch.PK == nil || sch.PK.isZero(base) {
+        return db.createPtr(sch, base)
     }
     var* tg = &target{schema: sch, kind: tgSingle, base: base, elemType: sch.Type}
     var* sets []setItem = []
@@ -231,19 +226,23 @@ fn (db *DB) saveOne(sch *Schema, base *byte) string {
         }
     }
     var* sc = db.session()
-    sc.st.hasModel = true
-    sc.st.model = m
+    sc.st.unscoped = db.st.unscoped
     var* upd = sc.runUpdate(sets, tg)
     if upd.Error != "" {
         return upd.Error
     }
     if upd.RowsAffected == 0 {
-        return db.session().createPtr(sch, base)
+        return db.createPtr(sch, base)
     }
     return ""
 }
 
 fn (db *DB) createPtr(sch *Schema, base *byte) string {
+    var* work, a = db.session().atomicBegin()
+    if work.Error != "" {
+        return work.Error
+    }
     var* total int64 = 0
-    return db.createOne(sch, base, &total)
+    var* err = work.createOne(sch, base, &total)
+    return work.atomicEnd(a, err)
 }
