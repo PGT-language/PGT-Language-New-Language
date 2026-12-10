@@ -1,0 +1,287 @@
+package orm
+
+#use (
+    "reflect"
+    "sql"
+    "fmt"
+)
+
+const ErrRecordNotFound = "record not found"
+const ErrMissingWhere = "orm: WHERE conditions required"
+const ErrNoModel = "orm: model or table is not specified"
+
+const kindAnd = 0
+const kindOr = 1
+const kindNot = 2
+
+struct link {
+    db *sql.DB
+    tx *sql.Tx
+    sp string
+}
+
+struct clause {
+    expr string
+    args []any
+    kind int
+    pk bool
+}
+
+struct stmt {
+    model any
+    hasModel bool
+    table string
+    selects []string
+    wheres []clause
+    joins []clause
+    orders []string
+    groups []string
+    havings []clause
+    limit int
+    offset int
+    distinct bool
+    unscoped bool
+    debug bool
+    allowGlobal bool
+    preloads []string
+    raw string
+    isRaw bool
+    rawArgs []any
+}
+
+struct DB {
+    Error string
+    RowsAffected int64
+    c *link
+    st *stmt
+}
+
+fn copyStrings(a []string) []string {
+    var* out []string = []
+    for x in a {
+        out = append(out, x)
+    }
+    return out
+}
+
+fn copyAnys(a []any) []any {
+    var* out []any = []
+    for x in a {
+        out = append(out, x)
+    }
+    return out
+}
+
+fn copyClauses(a []clause) []clause {
+    var* out []clause = []
+    for x in a {
+        out = append(out, x)
+    }
+    return out
+}
+
+fn (s *stmt) clone() *stmt {
+    return &stmt{model: s.model, hasModel: s.hasModel, table: s.table, selects: copyStrings(s.selects), wheres: copyClauses(s.wheres), joins: copyClauses(s.joins), orders: copyStrings(s.orders), groups: copyStrings(s.groups), havings: copyClauses(s.havings), limit: s.limit, offset: s.offset, distinct: s.distinct, unscoped: s.unscoped, debug: s.debug, allowGlobal: s.allowGlobal, preloads: copyStrings(s.preloads), raw: s.raw, isRaw: s.isRaw, rawArgs: copyAnys(s.rawArgs)}
+}
+
+fn newStmt() *stmt {
+    return &stmt{limit: -1, offset: -1}
+}
+
+fn Open(cn sql.Connector) (*DB, string) {
+    var* handle, err = sql.Open(cn)
+    if err != "" {
+        return nil, err
+    }
+    return New(handle), ""
+}
+
+fn New(handle *sql.DB) *DB {
+    return &DB{c: &link{db: handle}, st: newStmt()}
+}
+
+fn (db *DB) SQL() *sql.DB {
+    return db.c.db
+}
+
+fn (db *DB) Close() string {
+    return db.c.db.Close()
+}
+
+fn (db *DB) clone() *DB {
+    return &DB{Error: db.Error, c: db.c, st: db.st.clone()}
+}
+
+fn (db *DB) session() *DB {
+    var* st = newStmt()
+    st.debug = db.st.debug
+    return &DB{c: db.c, st: st}
+}
+
+fn (db *DB) fail(err string) *DB {
+    db.Error = err
+    return db
+}
+
+fn debugLog(q string, args []any) {
+    fmt.Println("[orm] ", q, " | args: ", args)
+}
+
+fn (db *DB) execSQL(q string, args []any) (sql.Result, string) {
+    if db.st.debug {
+        debugLog(q, args)
+    }
+    if db.c.tx != nil {
+        return db.c.tx.Exec(q, args...)
+    }
+    return db.c.db.Exec(q, args...)
+}
+
+fn (db *DB) querySQL(q string, args []any) (*sql.Rows, string) {
+    if db.st.debug {
+        debugLog(q, args)
+    }
+    if db.c.tx != nil {
+        return db.c.tx.Query(q, args...)
+    }
+    return db.c.db.Query(q, args...)
+}
+
+fn (db *DB) Model(value any) *DB {
+    var* n = db.clone()
+    n.st.model = value
+    n.st.hasModel = true
+    registerAny(value)
+    return n
+}
+
+fn registerAny(value any) {
+    if reflect.Kind(value) == reflect.KindPointer {
+        registerPtr(reflect.TypeOf(value))
+    }
+}
+
+fn (db *DB) Table(name string) *DB {
+    var* n = db.clone()
+    n.st.table = name
+    return n
+}
+
+fn (db *DB) Select(cols ...string) *DB {
+    var* n = db.clone()
+    for c in cols {
+        n.st.selects = append(n.st.selects, c)
+    }
+    return n
+}
+
+fn (db *DB) Where(query any, args ...any) *DB {
+    var* n = db.clone()
+    for cl in condClauses(query, args, kindAnd) {
+        n.st.wheres = append(n.st.wheres, cl)
+    }
+    return n
+}
+
+fn (db *DB) Or(query any, args ...any) *DB {
+    var* n = db.clone()
+    for cl in condClauses(query, args, kindOr) {
+        n.st.wheres = append(n.st.wheres, cl)
+    }
+    return n
+}
+
+fn (db *DB) Not(query any, args ...any) *DB {
+    var* n = db.clone()
+    for cl in condClauses(query, args, kindNot) {
+        n.st.wheres = append(n.st.wheres, cl)
+    }
+    return n
+}
+
+fn (db *DB) Order(value string) *DB {
+    var* n = db.clone()
+    n.st.orders = append(n.st.orders, value)
+    return n
+}
+
+fn (db *DB) Limit(limit int) *DB {
+    var* n = db.clone()
+    n.st.limit = limit
+    return n
+}
+
+fn (db *DB) Offset(offset int) *DB {
+    var* n = db.clone()
+    n.st.offset = offset
+    return n
+}
+
+fn (db *DB) Group(value string) *DB {
+    var* n = db.clone()
+    n.st.groups = append(n.st.groups, value)
+    return n
+}
+
+fn (db *DB) Having(query string, args ...any) *DB {
+    var* n = db.clone()
+    n.st.havings = append(n.st.havings, clause{expr: query, args: copyAnys(args)})
+    return n
+}
+
+fn (db *DB) Joins(query string, args ...any) *DB {
+    var* n = db.clone()
+    n.st.joins = append(n.st.joins, clause{expr: query, args: copyAnys(args)})
+    return n
+}
+
+fn (db *DB) Distinct() *DB {
+    var* n = db.clone()
+    n.st.distinct = true
+    return n
+}
+
+fn (db *DB) Unscoped() *DB {
+    var* n = db.clone()
+    n.st.unscoped = true
+    return n
+}
+
+fn (db *DB) Debug() *DB {
+    var* n = db.clone()
+    n.st.debug = true
+    return n
+}
+
+fn (db *DB) AllowGlobalUpdate() *DB {
+    var* n = db.clone()
+    n.st.allowGlobal = true
+    return n
+}
+
+fn (db *DB) Preload(name string) *DB {
+    var* n = db.clone()
+    n.st.preloads = append(n.st.preloads, name)
+    return n
+}
+
+fn (db *DB) Raw(query string, args ...any) *DB {
+    var* n = db.clone()
+    n.st.raw = query
+    n.st.isRaw = true
+    n.st.rawArgs = copyAnys(args)
+    return n
+}
+
+fn (db *DB) Exec(query string, args ...any) *DB {
+    var* n = db.clone()
+    if n.Error != "" {
+        return n
+    }
+    var* res, err = n.execSQL(query, copyAnys(args))
+    if err != "" {
+        return n.fail(err)
+    }
+    n.RowsAffected = res.RowsAffected
+    return n
+}

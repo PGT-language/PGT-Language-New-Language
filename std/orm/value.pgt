@@ -1,0 +1,240 @@
+package orm
+
+#use (
+    "reflect"
+    "unsafe"
+    "c"
+)
+
+const tgNone = 0
+const tgSingle = 1
+const tgSlice = 2
+const tgPtrSlice = 3
+
+struct target {
+    schema *Schema
+    kind int
+    base *byte
+    elemType *reflect.Type
+    val any
+    err string
+}
+
+fn parseTarget(a any) *target {
+    var* tg = &target{val: a}
+    var* k = reflect.Kind(a)
+    if k == reflect.KindNil {
+        tg.err = "orm: nil value"
+        return tg
+    }
+    if k == reflect.KindPointer {
+        if reflect.IsNil(a) {
+            tg.err = "orm: nil pointer"
+            return tg
+        }
+        var* t = reflect.TypeOf(a)
+        registerPtr(t)
+        var* et = t.Elem
+        if et.Kind == reflect.KindStruct {
+            tg.kind = tgSingle
+            tg.base = reflect.Data(a)
+            tg.elemType = et
+        } else if et.Kind == reflect.KindArray {
+            var* el = et.Elem
+            if el.Kind == reflect.KindStruct {
+                tg.kind = tgSlice
+                tg.base = reflect.Data(a)
+                tg.elemType = el
+            } else if el.Kind == reflect.KindPointer && el.Elem.Kind == reflect.KindStruct {
+                registerPtr(el)
+                tg.kind = tgPtrSlice
+                tg.base = reflect.Data(a)
+                tg.elemType = el.Elem
+            }
+        }
+    } else if k == reflect.KindStruct {
+        tg.kind = tgSingle
+        tg.base = reflect.Data(a)
+        tg.elemType = reflect.TypeOf(a)
+    } else if k == reflect.KindArray {
+        var* el = reflect.TypeOf(a).Elem
+        if el.Kind == reflect.KindStruct {
+            tg.kind = tgSlice
+            tg.base = reflect.Data(a)
+            tg.elemType = el
+        } else if el.Kind == reflect.KindPointer && el.Elem.Kind == reflect.KindStruct {
+            registerPtr(el)
+            tg.kind = tgPtrSlice
+            tg.base = reflect.Data(a)
+            tg.elemType = el.Elem
+        }
+    }
+    if tg.kind == tgNone {
+        tg.err = "orm: unsupported value of type " + reflect.TypeName(a)
+        return tg
+    }
+    tg.schema = schemaOfType(tg.elemType)
+    return tg
+}
+
+fn (tg *target) isSlice() bool {
+    return tg.kind == tgSlice || tg.kind == tgPtrSlice
+}
+
+fn (tg *target) count() int {
+    if tg.kind == tgSingle {
+        return 1
+    }
+    return reflect.SliceLen(tg.base)
+}
+
+fn (tg *target) elem(i int) *byte {
+    if tg.kind == tgSingle {
+        return tg.base
+    }
+    if tg.kind == tgSlice {
+        return reflect.SliceElem(tg.elemType, tg.base, i)
+    }
+    return unsafe.LoadPtr(unsafe.Add(unsafe.LoadPtr(tg.base), int64(i) * 8))
+}
+
+fn modelAny(sch *Schema, p *byte) any {
+    var* pt = ptrTypes[sch.Type.Name]
+    if pt == nil {
+        return nil
+    }
+    return reflect.PointerTo(pt, p)
+}
+
+fn (f *Field) at(base *byte) *byte {
+    return unsafe.Add(base, f.Off)
+}
+
+fn (f *Field) get(base *byte) any {
+    return reflect.Wrap(f.Type, unsafe.Add(base, f.Off))
+}
+
+fn (f *Field) isZero(base *byte) bool {
+    var* p = unsafe.Add(base, f.Off)
+    switch f.Kind {
+        case reflect.KindInt { return unsafe.LoadInt(p) == 0 }
+        case reflect.KindInt64, reflect.KindUint64 { return unsafe.LoadInt64(p) == 0 }
+        case reflect.KindByte { return unsafe.LoadByte(p) == 0 }
+        case reflect.KindChar { return unsafe.LoadChar(p) == 0 }
+        case reflect.KindBool { return !unsafe.LoadBool(p) }
+        case reflect.KindFloat { return unsafe.LoadFloat(p) == 0.0 }
+        case reflect.KindString { return len(unsafe.LoadString(p)) == 0 }
+        case reflect.KindArray { return reflect.SliceLen(p) == 0 }
+    }
+    return true
+}
+
+fn bytesStr(b []byte) string {
+    var* n = len(b)
+    var* p = c.Calloc(1, int64(n) + 1)
+    if n > 0 {
+        unsafe.Copy(p, unsafe.BytesData(b), int64(n))
+    }
+    var* s = c.GoString(p)
+    c.Free(p)
+    return s
+}
+
+fn toInt64(v any) int64 {
+    switch x = v.(type) {
+        case int64 { return x }
+        case int { return int64(x) }
+        case uint64 { return int64(x) }
+        case byte { return int64(x) }
+        case char { return int64(x) }
+        case bool {
+            if x {
+                return 1
+            }
+            return 0
+        }
+        case float { return int64(x) }
+        case string { return parseInt64(x) }
+        case []byte { return parseInt64(bytesStr(x)) }
+    }
+    return 0
+}
+
+fn toFloat(v any) float {
+    switch x = v.(type) {
+        case float { return x }
+        case string { return parseFloat(x) }
+        case []byte { return parseFloat(bytesStr(x)) }
+    }
+    return float(toInt64(v))
+}
+
+fn toStr(v any) string {
+    switch x = v.(type) {
+        case string { return x }
+        case []byte { return bytesStr(x) }
+        case nil { return "" }
+        case int64 { return str(x) }
+        case int { return str(x) }
+        case uint64 { return str(x) }
+        case float { return str(x) }
+        case bool { return str(x) }
+    }
+    return ""
+}
+
+fn toBytes(v any) []byte {
+    switch x = v.(type) {
+        case []byte { return x }
+        case nil {
+            var* none []byte = []
+            return none
+        }
+    }
+    return chars2bytes(toStr(v))
+}
+
+fn chars2bytes(s string) []byte {
+    var* n = len(s)
+    var* out = make([]byte, n)
+    if n > 0 {
+        unsafe.Copy(unsafe.BytesData(out), unsafe.StringData(s), int64(n))
+    }
+    return out
+}
+
+fn (f *Field) set(base *byte, v any) {
+    var* p = unsafe.Add(base, f.Off)
+    switch f.Kind {
+        case reflect.KindInt { unsafe.StoreInt(p, int(toInt64(v))) }
+        case reflect.KindInt64, reflect.KindUint64 { unsafe.StoreInt64(p, toInt64(v)) }
+        case reflect.KindByte { unsafe.StoreByte(p, byte(toInt64(v))) }
+        case reflect.KindChar { unsafe.StoreChar(p, char(toInt64(v))) }
+        case reflect.KindBool { unsafe.StoreBool(p, toInt64(v) != 0) }
+        case reflect.KindFloat { unsafe.StoreFloat(p, toFloat(v)) }
+        case reflect.KindString { unsafe.StoreString(p, toStr(v)) }
+        case reflect.KindArray { reflect.StoreBytes(p, toBytes(v)) }
+    }
+}
+
+fn (f *Field) intVal(base *byte) int64 {
+    var* p = unsafe.Add(base, f.Off)
+    switch f.Kind {
+        case reflect.KindInt { return int64(unsafe.LoadInt(p)) }
+        case reflect.KindInt64, reflect.KindUint64 { return unsafe.LoadInt64(p) }
+        case reflect.KindByte { return int64(unsafe.LoadByte(p)) }
+        case reflect.KindChar { return int64(unsafe.LoadChar(p)) }
+    }
+    return 0
+}
+
+fn isArrayArg(v any) bool {
+    if reflect.Kind(v) != reflect.KindArray {
+        return false
+    }
+    return reflect.TypeOf(v).Elem.Kind != reflect.KindByte
+}
+
+fn newBox(sch *Schema) *byte {
+    return reflect.New(sch.Type)
+}
