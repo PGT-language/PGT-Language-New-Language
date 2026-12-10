@@ -1,0 +1,165 @@
+package orm
+
+#use (
+    "reflect"
+    "strings"
+    "unsafe"
+)
+
+const preloadChunk = 500
+
+fn (db *DB) runPreloads(tg *target) string {
+    for name in db.st.preloads {
+        var* parents []*byte = []
+        for i in 0..tg.count() {
+            parents = append(parents, tg.elem(i))
+        }
+        var* err = db.preloadPath(tg.schema, parents, strings.Split(name, "."))
+        if err != "" {
+            return err
+        }
+    }
+    return ""
+}
+
+fn (db *DB) preloadPath(sch *Schema, parents []*byte, path []string) string {
+    if len(parents) == 0 || len(path) == 0 {
+        return ""
+    }
+    var* r = sch.rel(path[0])
+    if r == nil {
+        return "orm: unsupported relation " + path[0] + " for " + sch.Name
+    }
+    var* rerr = sch.resolve(r)
+    if rerr != "" {
+        return rerr
+    }
+    var* ts = schemaOfType(r.Target)
+    var* err = db.loadRelation(sch, r, ts, parents)
+    if err != "" {
+        return err
+    }
+    if len(path) == 1 {
+        return ""
+    }
+    var* next []*byte = []
+    for p in parents {
+        if r.Many {
+            for c in r.items(p, ts) {
+                next = append(next, c)
+            }
+        } else {
+            var* c = r.present(p, ts)
+            if c != nil {
+                next = append(next, c)
+            }
+        }
+    }
+    return db.preloadPath(ts, next, path[1:])
+}
+
+fn (db *DB) queryBoxes(ts *Schema, col string, keys []any) ([]*byte, string) {
+    var* out []*byte = []
+    var* i = 0
+    while i < len(keys) {
+        var* chunk []any = []
+        var* j = i
+        while j < len(keys) && j < i + preloadChunk {
+            chunk = append(chunk, keys[j])
+            j++
+        }
+        i = j
+        var* q = db.session()
+        q.st.unscoped = db.st.unscoped
+        q.st.wheres = [clause{expr: quote(col) + " IN ?", args: [chunk]}]
+        var* text, args, berr = q.buildSelect(ts, "", false)
+        if berr != "" {
+            return out, berr
+        }
+        var* rows, err = q.querySQL(text, args)
+        if err != "" {
+            return out, err
+        }
+        var* fields = mapColumns(ts, rows.Columns())
+        while rows.Next() {
+            var* vals = rows.Values()
+            var* box = newBox(ts)
+            for k in 0..len(vals) {
+                if fields[k] != nil {
+                    fields[k].set(box, vals[k])
+                }
+            }
+            out = append(out, box)
+        }
+        if rows.Err() != "" {
+            return out, rows.Err()
+        }
+    }
+    return out, ""
+}
+
+fn assignStruct(slot *byte, t *reflect.Type, box *byte) {
+    if t.Drop != nil {
+        unsafe.CallPtr(t.Drop, slot)
+    }
+    unsafe.Copy(slot, box, t.Size)
+    if t.Retain != nil {
+        unsafe.CallPtr(t.Retain, slot)
+    }
+}
+
+fn (db *DB) loadRelation(sch *Schema, r *Relation, ts *Schema, parents []*byte) string {
+    var* parentKey *Field = r.Ref
+    var* childKey *Field = r.FK
+    if r.Kind == relBelongsTo {
+        parentKey = r.FK
+        childKey = r.Ref
+    }
+    var* seen = make(map[string]bool)
+    var* keys []any = []
+    for p in parents {
+        if r.Kind == relBelongsTo && parentKey.isZero(p) {
+            continue
+        }
+        var* k = toStr(parentKey.get(p))
+        if !has(seen, k) {
+            seen[k] = true
+            keys = append(keys, parentKey.get(p))
+        }
+    }
+    var* boxes []*byte = []
+    var* err = ""
+    if len(keys) > 0 {
+        boxes, err = db.queryBoxes(ts, childKey.Col, keys)
+        if err != "" {
+            return err
+        }
+    }
+    var* groups = make(map[string][]*byte)
+    for b in boxes {
+        var* k = toStr(childKey.get(b))
+        groups[k] = append(groups[k], b)
+    }
+    for p in parents {
+        var* list = groups[toStr(parentKey.get(p))]
+        var* slot = unsafe.Add(p, r.Off)
+        if r.Many {
+            if r.PtrElems {
+                reflect.StorePointerSlice(slot, list)
+            } else {
+                reflect.StoreSlice(slot, r.Target, list)
+            }
+        } else {
+            var* box *byte = nil
+            if len(list) > 0 {
+                box = list[0]
+            }
+            if r.IsPtr {
+                reflect.StorePointer(slot, box)
+            } else if box != nil {
+                assignStruct(slot, r.Target, box)
+            }
+        }
+    }
+    return ""
+}

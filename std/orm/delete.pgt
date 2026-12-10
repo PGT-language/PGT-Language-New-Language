@@ -30,6 +30,12 @@ fn (db *DB) Delete(value any, conds ...any) *DB {
     if hasPK {
         n.st.wheres = append(n.st.wheres, pc)
     }
+    if value != nil {
+        var* mc, hasModelPK = pkValueClause(n.modelTarget())
+        if hasModelPK {
+            n.st.wheres = append(n.st.wheres, mc)
+        }
+    }
     if len(n.st.wheres) == 0 && !n.st.allowGlobal {
         return n.fail(ErrMissingWhere)
     }

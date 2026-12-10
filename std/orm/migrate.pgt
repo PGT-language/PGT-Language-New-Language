@@ -1,0 +1,239 @@
+package orm
+
+#use (
+    "reflect"
+    "strings"
+)
+
+struct fkDef {
+    col string
+    refTable string
+    refCol string
+    onDelete string
+    onUpdate string
+}
+
+fn defaultLiteral(f *Field) string {
+    var* d = f.Default
+    if isNumberLiteral(d) || startsWith(d, "'") || startsWith(d, "\"") || startsWith(d, "(") {
+        return d
+    }
+    var* l = lower(d)
+    if l == "null" || l == "true" || l == "false" || startsWith(l, "current_") {
+        return d
+    }
+    return "'" + strings.Replace(d, "'", "''") + "'"
+}
+
+fn isNumberLiteral(s string) bool {
+    if len(s) == 0 {
+        return false
+    }
+    var* dots = 0
+    for i in 0..len(s) {
+        var* ch = s[i]
+        if ch == '-' && i == 0 && len(s) > 1 {
+            continue
+        }
+        if ch == '.' {
+            dots++
+            continue
+        }
+        if ch < '0' || ch > '9' {
+            return false
+        }
+    }
+    return dots <= 1
+}
+
+fn zeroLiteral(f *Field) string {
+    switch f.Kind {
+        case reflect.KindString { return "''" }
+        case reflect.KindArray { return "''" }
+    }
+    return "0"
+}
+
+fn columnDDL(sch *Schema, f *Field, forAlter bool) string {
+    if f.PK && f.Auto && !forAlter {
+        return quote(f.Col) + " INTEGER PRIMARY KEY AUTOINCREMENT"
+    }
+    var* d = quote(f.Col) + " " + f.SQLType
+    if f.PK && !forAlter {
+        d += " PRIMARY KEY"
+    }
+    if f.NotNull {
+        d += " NOT NULL"
+    }
+    if f.Unique && !forAlter {
+        d += " UNIQUE"
+    }
+    if f.HasDefault {
+        d += " DEFAULT " + defaultLiteral(f)
+    } else if forAlter && f.NotNull {
+        d += " DEFAULT " + zeroLiteral(f)
+    }
+    return d
+}
+
+fn collectFKs(sch *Schema, all []*Schema) []fkDef {
+    var* out []fkDef = []
+    for r in sch.Rels {
+        if sch.resolve(r) != "" || r.Kind != relBelongsTo {
+            continue
+        }
+        var* ts = schemaOfType(r.Target)
+        out = mergeFK(out, fkDef{col: r.FK.Col, refTable: ts.Table, refCol: r.Ref.Col, onDelete: r.OnDelete, onUpdate: r.OnUpdate})
+    }
+    for other in all {
+        for r in other.Rels {
+            if other.resolve(r) != "" || r.Kind == relBelongsTo || r.Target.Name != sch.Type.Name {
+                continue
+            }
+            out = mergeFK(out, fkDef{col: r.FK.Col, refTable: other.Table, refCol: r.Ref.Col, onDelete: r.OnDelete, onUpdate: r.OnUpdate})
+        }
+    }
+    return out
+}
+
+fn mergeFK(list []fkDef, d fkDef) []fkDef {
+    for i in 0..len(list) {
+        if list[i].col == d.col && list[i].refTable == d.refTable {
+            if list[i].onDelete == "" {
+                list[i].onDelete = d.onDelete
+            }
+            if list[i].onUpdate == "" {
+                list[i].onUpdate = d.onUpdate
+            }
+            return list
+        }
+    }
+    return append(list, d)
+}
+
+fn createTableSQL(sch *Schema, all []*Schema) string {
+    var* parts []string = []
+    var* pkCols []string = []
+    for f in sch.Fields {
+        if f.PK {
+            pkCols = append(pkCols, quote(f.Col))
+        }
+    }
+    var* composite = len(pkCols) > 1
+    for f in sch.Fields {
+        if composite && f.PK {
+            var* g = *f
+            g.PK = false
+            g.Auto = false
+            parts = append(parts, columnDDL(sch, &g, false))
+        } else {
+            parts = append(parts, columnDDL(sch, f, false))
+        }
+    }
+    if composite {
+        parts = append(parts, "PRIMARY KEY (" + strings.Join(pkCols, ", ") + ")")
+    }
+    for fk in collectFKs(sch, all) {
+        var* c = "CONSTRAINT " + quote("fk_" + sch.Table + "_" + fk.col) + " FOREIGN KEY (" + quote(fk.col) + ") REFERENCES " + quote(fk.refTable) + "(" + quote(fk.refCol) + ")"
+        if fk.onDelete != "" {
+            c += " ON DELETE " + fk.onDelete
+        }
+        if fk.onUpdate != "" {
+            c += " ON UPDATE " + fk.onUpdate
+        }
+        parts = append(parts, c)
+    }
+    return "CREATE TABLE IF NOT EXISTS " + quote(sch.Table) + " (" + strings.Join(parts, ", ") + ")"
+}
+
+fn (db *DB) existingColumns(table string) (map[string]bool, string) {
+    var* out = make(map[string]bool)
+    var* rows, err = db.querySQL("PRAGMA table_info(" + quote(table) + ")", [])
+    if err != "" {
+        return out, err
+    }
+    while rows.Next() {
+        var* vals = rows.Values()
+        out[toStr(vals[1])] = true
+    }
+    return out, rows.Err()
+}
+
+fn (db *DB) tableExists(table string) (bool, string) {
+    var* rows, err = db.querySQL("SELECT name FROM sqlite_master WHERE type = 'table' AND name = ?", [table])
+    if err != "" {
+        return false, err
+    }
+    var* found = rows.Next()
+    rows.Close()
+    return found, rows.Err()
+}
+
+fn (db *DB) AutoMigrate(models ...any) string {
+    var* all []*Schema = []
+    for m in models {
+        var* tg = parseTarget(m)
+        if tg.err != "" {
+            return tg.err
+        }
+        all = append(all, tg.schema)
+    }
+    var* work, a = db.session().atomicBegin()
+    if work.Error != "" {
+        return work.Error
+    }
+    var* err = ""
+    for sch in all {
+        err = work.migrateOne(sch, all)
+        if err != "" {
+            break
+        }
+    }
+    return work.atomicEnd(a, err)
+}
+
+fn (db *DB) migrateOne(sch *Schema, all []*Schema) string {
+    var* exists, err = db.tableExists(sch.Table)
+    if err != "" {
+        return err
+    }
+    var* none []any = []
+    if !exists {
+        var* res, cerr = db.execSQL(createTableSQL(sch, all), none)
+        if cerr != "" {
+            return cerr
+        }
+    } else {
+        var* cols, perr = db.existingColumns(sch.Table)
+        if perr != "" {
+            return perr
+        }
+        for f in sch.Fields {
+            if has(cols, f.Col) {
+                continue
+            }
+            var* res, aerr = db.execSQL("ALTER TABLE " + quote(sch.Table) + " ADD COLUMN " + columnDDL(sch, f, true), none)
+            if aerr != "" {
+                return aerr
+            }
+            if f.Unique {
+                var* r2, uerr = db.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS " + quote("uni_" + sch.Table + "_" + f.Col) + " ON " + quote(sch.Table) + " (" + quote(f.Col) + ")", none)
+                if uerr != "" {
+                    return uerr
+                }
+            }
+        }
+    }
+    for ix in sch.Indexes {
+        var* qcols []string = []
+        for c in ix.Cols {
+            qcols = append(qcols, quote(c))
+        }
+        var* q = "CREATE " + (ix.Unique ? "UNIQUE " : "") + "INDEX IF NOT EXISTS " + quote(ix.Name) + " ON " + quote(sch.Table) + " (" + strings.Join(qcols, ", ") + ")"
+        var* res, ierr = db.execSQL(q, none)
+        if ierr != "" {
+            return ierr
+        }
+    }
+    return ""
+}
