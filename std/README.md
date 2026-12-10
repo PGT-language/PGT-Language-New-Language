@@ -944,3 +944,173 @@ fn (u *User) BeforeCreate(tx *orm.DB) string {
 - Хуки и `TableName` с получателем-указателем находятся только для типов `*T`, которые в программе уже передавались как `any` (например `&u` в `Create`) или встречаются в полях; для `[]T` без такого указателя хуки пропускаются.
 - Схема кэшируется по имени типа: одноимённые структуры из разных пакетов не различаются. Составной первичный ключ создаётся в DDL, но операции модели используют первый ключ.
 - В `ALTER TABLE ADD COLUMN` внешний ключ и `UNIQUE` в самом столбце не добавляются (для `unique` создаётся уникальный индекс `uni_<table>_<column>`), а `NOT NULL` без `default` получает нулевое значение по умолчанию.
+
+## crypto
+
+Криптография (`std/crypto` и подпакеты `std/crypto/*`). Сам пакет `crypto` (`#use "crypto"`) даёт общие инструменты, алгоритмы лежат в подпакетах: пока `crypto/sha256` и `crypto/hmac`.
+
+| Функция | Описание |
+|---|---|
+| `crypto.RandomBytes(n int) ([]byte, string)` | `n` криптостойких случайных байт из `/dev/urandom` |
+| `crypto.Equal(a, b []byte) bool` | Сравнение за постоянное время (для подписей и токенов) |
+| `crypto.Hex(b []byte) string` | Байты в строчный hex |
+| `crypto.FromHex(s string) ([]byte, string)` | hex в байты; нечётная длина или чужой символ — ошибка |
+
+### crypto/sha256
+
+`#use "crypto/sha256"`, имя пакета `sha256`. SHA-256 (FIPS 180-4), проверен на векторах NIST.
+
+```pgt
+#use (
+    "crypto/sha256"
+    "crypto"
+    "fmt"
+)
+
+fmt.Println(sha256.Hex("abc"))
+var* d = sha256.New()
+d.WriteString("часть 1")
+d.WriteString("часть 2")
+fmt.Println(crypto.Hex(d.Sum()))
+```
+
+| Имя | Описание |
+|---|---|
+| `const Size = 32`, `const BlockSize = 64` | Размер хеша и блока |
+| `Sum256(data []byte) []byte`, `SumString(s string) []byte` | Хеш целиком |
+| `Hex(s string) string` | Хеш строки в hex |
+| `New() *Digest` | Потоковый хеш: `Write(p []byte) int`, `WriteString(s string) int`, `Sum() []byte` (не сбрасывает состояние, можно писать дальше), `Reset()` |
+
+### crypto/hmac
+
+`#use "crypto/hmac"`, имя пакета `hmac`. HMAC (RFC 2104) с SHA-256.
+
+| Функция | Описание |
+|---|---|
+| `SHA256(key, msg []byte) []byte` | HMAC-SHA256 |
+| `SHA256String(key, msg string) []byte` | То же для строк |
+| `Equal(a, b []byte) bool` | Сравнение подписей за постоянное время |
+
+## base64
+
+Base64 (RFC 4648), `#use "base64"`. Стандартный алфавит с `=` и URL-алфавит (`-_`) без `=`, как в JWT.
+
+| Функция | Описание |
+|---|---|
+| `Encode(b []byte) string`, `Decode(s string) ([]byte, string)` | Стандартный алфавит с выравниванием `=` |
+| `URLEncode(b []byte) string`, `URLDecode(s string) ([]byte, string)` | URL-алфавит без `=`; `URLDecode` принимает и с `=` |
+| `EncodeString`, `DecodeString`, `URLEncodeString`, `URLDecodeString` | То же для строк |
+
+Ошибки: `base64: illegal character at offset N`, `base64: illegal padding`, `base64: illegal data length`, `base64: non-zero padding bits`.
+
+## conv: строки и байты
+
+`conv.Bytes(s string) []byte` копирует строку в байты, `conv.FromBytes(b []byte) string` — обратно (строка в PGT заканчивается нулевым байтом, поэтому всё после первого `0` теряется).
+
+## uuid
+
+UUID (RFC 9562), `#use "uuid"`. Тип `uuid.UUID`; сравнивать через `Equal`, а не `==`.
+
+```pgt
+#use (
+    "uuid"
+    "fmt"
+)
+
+var* id = uuid.New()
+fmt.Println(id.String())
+var* ordered = uuid.Must(uuid.NewV7())
+var* parsed, err = uuid.Parse("6ba7b810-9dad-11d1-80b4-00c04fd430c8")
+```
+
+| Имя | Описание |
+|---|---|
+| `New() UUID`, `NewString() string` | Случайный v4 (паника, если нет `/dev/urandom`) |
+| `NewV4() (UUID, string)` | Случайный v4 с ошибкой вместо паники |
+| `NewV7() (UUID, string)` | v7: 48 бит времени в мс + случайные биты; строго растут даже в пределах одной миллисекунды, удобны как ключ в базе |
+| `Parse(s) (UUID, string)`, `MustParse(s) UUID`, `Validate(s) bool` | Формы: `xxxxxxxx-xxxx-...`, 32 hex без дефисов, `{...}`, `urn:uuid:...`, любой регистр |
+| `Must(u UUID, err string) UUID` | Паника при ошибке: `uuid.Must(uuid.NewV7())` |
+| `Nil() UUID`, `Max() UUID`, `FromBytes(b []byte) (UUID, string)` | Нулевой, максимальный, из 16 байт |
+| `u.String()`, `u.URN()`, `u.Bytes()` | Каноническая строка, `urn:uuid:...`, копия байт |
+| `u.Version() int`, `u.IsNil() bool`, `u.Equal(v) bool`, `u.Compare(v) int`, `u.Time() int64` | Версия, проверка на ноль, сравнение, время v7 в мс (для других версий 0) |
+
+## json
+
+JSON (RFC 8259) как `encoding/json` в Go, `#use "json"`. Ошибки возвращаются строкой: `""` — успех.
+
+```pgt
+#use (
+    "json"
+    "fmt"
+)
+
+struct User {
+    ID       int64    `json:"id"`
+    Name     string   `json:"name"`
+    Email    string   `json:"email,omitempty"`
+    Password string   `json:"-"`
+    Tags     []string `json:"tags"`
+}
+
+var* s, err = json.Marshal(User{ID: 1, Name: "Миша", Tags: ["a"]})
+var* u = User{}
+var* e = json.Unmarshal(`{"id": 2, "name": "Коля"}`, &u)
+var* v, perr = json.Parse(`{"user": {"posts": [{"title": "hi"}]}}`)
+fmt.Println(v.At("user.posts.0.title").String())
+```
+
+| Имя | Описание |
+|---|---|
+| `Marshal(v any) (string, string)` | Значение в компактный JSON |
+| `MarshalIndent(v, prefix, indent) (string, string)` | С отступами |
+| `Unmarshal(data string, v any) string` | JSON в значение по указателю |
+| `Valid(data) bool`, `Compact(data) (string, string)`, `Indent(data, prefix, indent) (string, string)` | Проверка и переформатирование |
+| `Quote(s string) string` | Строковый литерал JSON |
+| `Parse(data string) (*Value, string)` | Разбор в дерево без структуры |
+
+Теги как в Go: `json:"name"`, `json:"name,omitempty"`, `json:",omitempty"`, `json:"-"`, `json:"name,string"` (число или bool в кавычках). Поля с маленькой буквы пропускаются. При разборе имя ищется сначала точно, потом без учёта регистра; неизвестные ключи игнорируются; поля, которых нет в JSON, сохраняют старые значения.
+
+Типы: `int`, `int64`, `uint64`, `byte`, `char` (числа), `float`, `bool`, `string`, структуры, указатели (`nil` ↔ `null`, при разборе память выделяется), массивы, `[]byte` (строка base64), `map[string]T` (ключи при выводе сортируются; `nil`-карта при разборе создаётся), `any`. В `any` при разборе попадают `nil`, `bool`, `int64` (целое без точки и экспоненты в диапазоне `int64`) или `float`, `string`, `[]any`, `map[string]any`. Пустой и `nil` массив выводятся как `[]`.
+
+Строки экранируются как в Go: `\" \\ \n \r \t`, управляющие символы, а также `<`, `>`, `&`, U+2028, U+2029 — как `\uXXXX`; при разборе `\uXXXX` с суррогатными парами превращается в UTF-8. Числа: целые точно во всём диапазоне `int64`/`uint64`, `float` — кратчайшая точная запись (`0.1`, `1e-7`, `1.5e+21`), NaN и бесконечность — ошибка. Числа при разборе проверяются на диапазон типа.
+
+Ошибки: `json: syntax error at offset N: invalid character 'x' ...`, `json: unexpected end of JSON input`, `json: cannot unmarshal string into field User.age of type int`, `json: cannot unmarshal number 300 into value of type byte`, `json: Unmarshal(non-pointer T)`. Глубина вложенности ограничена 1000.
+
+`*Value` — дерево без структуры: `Kind()` (`json.Null`, `Bool`, `Number`, `String`, `Array`, `Object`), `Get(key)`, `Index(i)`, `At("a.b.0.c")`, `Has(key)`, `Len()`, `Keys()` (в порядке документа), `Items()`, `String()`, `Int()`, `Float()`, `Bool()`, `IsNull()`, `Raw()` (компактный JSON), `Decode(ptr) string` (как `Unmarshal`). Отсутствующий ключ или индекс даёт значение `Null`, а не `nil`, поэтому цепочки безопасны.
+
+Не поддерживаются: методы `MarshalJSON`/`UnmarshalJSON`, ключи карт не-строки при разборе (при выводе можно `int`, `int64`, `uint64`), поля-интерфейсы кроме `any` при разборе.
+
+## jwt
+
+JSON Web Token (RFC 7519) с подписью HS256 (`#use "jwt"`). Claims кодируются через `std/json`, подпись — `crypto/hmac`, base64url — `std/base64`.
+
+```pgt
+#use (
+    "time"
+    "jwt"
+    "fmt"
+)
+
+struct Claims {
+    UserID int64  `json:"uid"`
+    Role   string `json:"role"`
+    Exp    int64  `json:"exp"`
+}
+
+var* token, err = jwt.Sign(Claims{UserID: 7, Role: "admin", Exp: time.Now() + 3600}, "секрет")
+var* c = Claims{}
+var* e = jwt.Parse(token, "секрет", &c)
+```
+
+| Имя | Описание |
+|---|---|
+| `Sign(claims any, secret string) (string, string)` | Подписать HS256; заголовок `{"alg":"HS256","typ":"JWT"}` |
+| `SignWith(alg, claims, secret) (string, string)` | Пока только `jwt.HS256` |
+| `Parse(token, secret string, claims any) string` | Проверить и разобрать claims в структуру по указателю (`nil` — только проверить) |
+| `Verify(token, secret string) (*json.Value, string)` | Проверить и вернуть claims деревом |
+| `Decode(token string) (*json.Value, *json.Value, string)` | Заголовок и claims без проверки подписи |
+| `struct RegisteredClaims` | Стандартные поля: `iss`, `sub`, `aud`, `exp`, `nbf`, `iat`, `jti` |
+| `NewClaims(subject string, ttlSeconds int64) RegisteredClaims` | `sub`, `iat` = сейчас, `exp` = сейчас + ttl, случайный `jti` |
+| `var* Leeway int64` | Допуск в секундах для `exp`/`nbf`/`iat` (по умолчанию 0) |
+
+Проверка: подпись сравнивается за постоянное время; `alg` в заголовке должен быть ровно `HS256` (токены с `none` и другими алгоритмами отклоняются); `exp` (истёк, если сейчас ≥ exp), `nbf` и `iat` проверяются, если есть, и должны быть числами. Пустой секрет запрещён. Ошибки: `jwt: token is malformed`, `jwt: signature is invalid`, `jwt: unexpected signing algorithm`, `jwt: token is expired`, `jwt: token is not valid yet`, `jwt: token used before issued`, `jwt: secret is empty`.
