@@ -1,0 +1,710 @@
+package json
+
+#use "conv"
+
+const Null = 0
+const Bool = 1
+const Number = 2
+const String = 3
+const Array = 4
+const Object = 5
+
+const maxDepth = 1000
+
+struct Value {
+    kind int
+    text string
+    items []*Value
+    keys []string
+}
+
+struct parser {
+    src string
+    pos int
+    err string
+    depth int
+}
+
+fn nullValue() *Value {
+    return &Value{kind: Null}
+}
+
+fn (p *parser) fail(msg string) *Value {
+    if p.err == "" {
+        p.err = "json: syntax error at offset " + p.pos + ": " + msg
+    }
+    return nil
+}
+
+fn (p *parser) eof() *Value {
+    if p.err == "" {
+        p.err = "json: unexpected end of JSON input"
+    }
+    return nil
+}
+
+fn describe(ch char) string {
+    if ch == '\'' {
+        return "'\\''"
+    }
+    if int(ch) < 32 {
+        return "control character " + int(ch)
+    }
+    return "'" + string(ch) + "'"
+}
+
+fn isSpace(ch char) bool {
+    return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'
+}
+
+fn (p *parser) skip() {
+    while p.pos < len(p.src) && isSpace(p.src[p.pos]) {
+        p.pos++
+    }
+}
+
+fn (p *parser) literal(word string, v *Value) *Value {
+    for i in 0..len(word) {
+        if p.pos >= len(p.src) {
+            return p.eof()
+        }
+        if p.src[p.pos] != word[i] {
+            return p.fail("invalid character " + describe(p.src[p.pos]) + " in literal " + word + " (expecting '" + string(word[i]) + "')")
+        }
+        p.pos++
+    }
+    return v
+}
+
+fn isDigit(ch char) bool {
+    return ch >= '0' && ch <= '9'
+}
+
+fn (p *parser) number() *Value {
+    var* start = p.pos
+    var* n = len(p.src)
+    if p.src[p.pos] == '-' {
+        p.pos++
+    }
+    if p.pos >= n {
+        return p.eof()
+    }
+    if p.src[p.pos] == '0' {
+        p.pos++
+    } else if isDigit(p.src[p.pos]) {
+        while p.pos < n && isDigit(p.src[p.pos]) {
+            p.pos++
+        }
+    } else {
+        return p.fail("invalid character " + describe(p.src[p.pos]) + " in numeric literal")
+    }
+    if p.pos < n && p.src[p.pos] == '.' {
+        p.pos++
+        if p.pos >= n {
+            return p.eof()
+        }
+        if !isDigit(p.src[p.pos]) {
+            return p.fail("invalid character " + describe(p.src[p.pos]) + " after decimal point in numeric literal")
+        }
+        while p.pos < n && isDigit(p.src[p.pos]) {
+            p.pos++
+        }
+    }
+    if p.pos < n && (p.src[p.pos] == 'e' || p.src[p.pos] == 'E') {
+        p.pos++
+        if p.pos < n && (p.src[p.pos] == '+' || p.src[p.pos] == '-') {
+            p.pos++
+        }
+        if p.pos >= n {
+            return p.eof()
+        }
+        if !isDigit(p.src[p.pos]) {
+            return p.fail("invalid character " + describe(p.src[p.pos]) + " in exponent of numeric literal")
+        }
+        while p.pos < n && isDigit(p.src[p.pos]) {
+            p.pos++
+        }
+    }
+    return &Value{kind: Number, text: p.src[start:p.pos]}
+}
+
+fn hexDigit(ch char) int {
+    if ch >= '0' && ch <= '9' {
+        return int(ch) - int('0')
+    }
+    if ch >= 'a' && ch <= 'f' {
+        return int(ch) - int('a') + 10
+    }
+    if ch >= 'A' && ch <= 'F' {
+        return int(ch) - int('A') + 10
+    }
+    return -1
+}
+
+fn utf8(cp int) string {
+    if cp < 0x80 {
+        return string(char(cp))
+    }
+    if cp < 0x800 {
+        return string(char(0xC0 | (cp >> 6))) + string(char(0x80 | (cp & 0x3F)))
+    }
+    if cp < 0x10000 {
+        return string(char(0xE0 | (cp >> 12))) + string(char(0x80 | ((cp >> 6) & 0x3F))) + string(char(0x80 | (cp & 0x3F)))
+    }
+    return string(char(0xF0 | (cp >> 18))) + string(char(0x80 | ((cp >> 12) & 0x3F))) + string(char(0x80 | ((cp >> 6) & 0x3F))) + string(char(0x80 | (cp & 0x3F)))
+}
+
+fn (p *parser) hex4() int {
+    if p.pos + 4 > len(p.src) {
+        p.pos = len(p.src)
+        p.eof()
+        return -1
+    }
+    var* v = 0
+    for k in 0..4 {
+        var* h = hexDigit(p.src[p.pos])
+        if h < 0 {
+            p.fail("invalid character " + describe(p.src[p.pos]) + " in \\u hexadecimal character escape")
+            return -1
+        }
+        v = v * 16 + h
+        p.pos++
+    }
+    return v
+}
+
+fn (p *parser) str() (string, bool) {
+    p.pos++
+    var* out = ""
+    var* start = p.pos
+    var* n = len(p.src)
+    while p.pos < n {
+        var* ch = p.src[p.pos]
+        if ch == '"' {
+            out += p.src[start:p.pos]
+            p.pos++
+            return out, true
+        }
+        if int(ch) < 32 {
+            p.fail("invalid character " + describe(ch) + " in string literal")
+            return "", false
+        }
+        if ch != '\\' {
+            p.pos++
+            continue
+        }
+        out += p.src[start:p.pos]
+        p.pos++
+        if p.pos >= n {
+            break
+        }
+        var* e = p.src[p.pos]
+        p.pos++
+        if e == '"' || e == '\\' || e == '/' {
+            out += string(e)
+        } else if e == 'b' {
+            out += string(char(8))
+        } else if e == 'f' {
+            out += string(char(12))
+        } else if e == 'n' {
+            out += "\n"
+        } else if e == 'r' {
+            out += "\r"
+        } else if e == 't' {
+            out += "\t"
+        } else if e == 'u' {
+            var* cp = p.hex4()
+            if cp < 0 {
+                return "", false
+            }
+            if cp >= 0xD800 && cp < 0xDC00 {
+                if p.pos + 6 <= n && p.src[p.pos] == '\\' && p.src[p.pos + 1] == 'u' {
+                    var* save = p.pos
+                    p.pos += 2
+                    var* lo = p.hex4()
+                    if lo < 0 {
+                        return "", false
+                    }
+                    if lo >= 0xDC00 && lo < 0xE000 {
+                        cp = 0x10000 + ((cp - 0xD800) << 10) + (lo - 0xDC00)
+                    } else {
+                        p.pos = save
+                        cp = 0xFFFD
+                    }
+                } else {
+                    cp = 0xFFFD
+                }
+            } else if cp >= 0xDC00 && cp < 0xE000 {
+                cp = 0xFFFD
+            }
+            out += utf8(cp)
+        } else {
+            p.pos--
+            p.fail("invalid character " + describe(e) + " in string escape code")
+            return "", false
+        }
+        start = p.pos
+    }
+    p.eof()
+    return "", false
+}
+
+fn (p *parser) value() *Value {
+    p.skip()
+    if p.pos >= len(p.src) {
+        return p.eof()
+    }
+    var* ch = p.src[p.pos]
+    if ch == '{' {
+        return p.object()
+    }
+    if ch == '[' {
+        return p.array()
+    }
+    if ch == '"' {
+        var* s, ok = p.str()
+        if !ok {
+            return nil
+        }
+        return &Value{kind: String, text: s}
+    }
+    if ch == 't' {
+        return p.literal("true", &Value{kind: Bool, text: "true"})
+    }
+    if ch == 'f' {
+        return p.literal("false", &Value{kind: Bool, text: "false"})
+    }
+    if ch == 'n' {
+        return p.literal("null", nullValue())
+    }
+    if ch == '-' || isDigit(ch) {
+        return p.number()
+    }
+    return p.fail("invalid character " + describe(ch) + " looking for beginning of value")
+}
+
+fn (p *parser) enter() bool {
+    p.depth++
+    if p.depth > maxDepth {
+        p.fail("exceeded max depth")
+        return false
+    }
+    return true
+}
+
+fn (p *parser) array() *Value {
+    if !p.enter() {
+        return nil
+    }
+    p.pos++
+    var* items []*Value = []
+    p.skip()
+    if p.pos < len(p.src) && p.src[p.pos] == ']' {
+        p.pos++
+        p.depth--
+        return &Value{kind: Array, items: items}
+    }
+    while true {
+        var* v = p.value()
+        if v == nil {
+            return nil
+        }
+        items = append(items, v)
+        p.skip()
+        if p.pos >= len(p.src) {
+            return p.eof()
+        }
+        var* ch = p.src[p.pos]
+        if ch == ',' {
+            p.pos++
+            continue
+        }
+        if ch == ']' {
+            p.pos++
+            p.depth--
+            return &Value{kind: Array, items: items}
+        }
+        return p.fail("invalid character " + describe(ch) + " after array element")
+    }
+    return nil
+}
+
+fn (p *parser) object() *Value {
+    if !p.enter() {
+        return nil
+    }
+    p.pos++
+    var* keys []string = []
+    var* items []*Value = []
+    p.skip()
+    if p.pos < len(p.src) && p.src[p.pos] == '}' {
+        p.pos++
+        p.depth--
+        return &Value{kind: Object, keys: keys, items: items}
+    }
+    while true {
+        p.skip()
+        if p.pos >= len(p.src) {
+            return p.eof()
+        }
+        if p.src[p.pos] != '"' {
+            return p.fail("invalid character " + describe(p.src[p.pos]) + " looking for beginning of object key string")
+        }
+        var* key, ok = p.str()
+        if !ok {
+            return nil
+        }
+        p.skip()
+        if p.pos >= len(p.src) {
+            return p.eof()
+        }
+        if p.src[p.pos] != ':' {
+            return p.fail("invalid character " + describe(p.src[p.pos]) + " after object key")
+        }
+        p.pos++
+        var* v = p.value()
+        if v == nil {
+            return nil
+        }
+        keys = append(keys, key)
+        items = append(items, v)
+        p.skip()
+        if p.pos >= len(p.src) {
+            return p.eof()
+        }
+        var* ch = p.src[p.pos]
+        if ch == ',' {
+            p.pos++
+            continue
+        }
+        if ch == '}' {
+            p.pos++
+            p.depth--
+            return &Value{kind: Object, keys: keys, items: items}
+        }
+        return p.fail("invalid character " + describe(ch) + " after object key:value pair")
+    }
+    return nil
+}
+
+fn Parse(data string) (*Value, string) {
+    var* p = parser{src: data, pos: 0, err: "", depth: 0}
+    var* v = p.value()
+    if v == nil {
+        return nullValue(), p.err
+    }
+    p.skip()
+    if p.pos < len(data) {
+        p.fail("invalid character " + describe(data[p.pos]) + " after top-level value")
+        return nullValue(), p.err
+    }
+    return v, ""
+}
+
+fn Valid(data string) bool {
+    var* _, err = Parse(data)
+    return err == ""
+}
+
+fn (v *Value) Kind() int {
+    return v.kind
+}
+
+fn (v *Value) IsNull() bool {
+    return v.kind == Null
+}
+
+fn (v *Value) Has(key string) bool {
+    if v.kind != Object {
+        return false
+    }
+    for k in v.keys {
+        if k == key {
+            return true
+        }
+    }
+    return false
+}
+
+fn (v *Value) Get(key string) *Value {
+    if v.kind != Object {
+        return nullValue()
+    }
+    var* i = len(v.keys) - 1
+    while i >= 0 {
+        if v.keys[i] == key {
+            return v.items[i]
+        }
+        i--
+    }
+    return nullValue()
+}
+
+fn (v *Value) Index(i int) *Value {
+    if v.kind != Array || i < 0 || i >= len(v.items) {
+        return nullValue()
+    }
+    return v.items[i]
+}
+
+fn (v *Value) Len() int {
+    if v.kind == Array || v.kind == Object {
+        return len(v.items)
+    }
+    if v.kind == String {
+        return len(v.text)
+    }
+    return 0
+}
+
+fn (v *Value) Keys() []string {
+    var* out []string = []
+    if v.kind == Object {
+        for k in v.keys {
+            out = append(out, k)
+        }
+    }
+    return out
+}
+
+fn (v *Value) String() string {
+    if v.kind == String || v.kind == Number || v.kind == Bool {
+        return v.text
+    }
+    if v.kind == Null {
+        return ""
+    }
+    return v.Raw()
+}
+
+fn (v *Value) Int() int64 {
+    if v.kind == Number {
+        var* n, ok = parseInt64(v.text)
+        if ok {
+            return n
+        }
+        return int64(conv.ParseFloat(v.text))
+    }
+    if v.kind == String {
+        var* n, ok = parseInt64(v.text)
+        if ok {
+            return n
+        }
+    }
+    if v.kind == Bool && v.text == "true" {
+        return 1
+    }
+    return 0
+}
+
+fn (v *Value) Float() float {
+    if v.kind == Number || v.kind == String {
+        return conv.ParseFloat(v.text)
+    }
+    if v.kind == Bool && v.text == "true" {
+        return 1.0
+    }
+    return 0.0
+}
+
+fn (v *Value) Bool() bool {
+    if v.kind == Bool {
+        return v.text == "true"
+    }
+    if v.kind == String {
+        return v.text == "true" || v.text == "1"
+    }
+    if v.kind == Number {
+        return v.Float() != 0.0
+    }
+    return false
+}
+
+fn (v *Value) Items() []*Value {
+    var* out []*Value = []
+    if v.kind == Array || v.kind == Object {
+        for it in v.items {
+            out = append(out, it)
+        }
+    }
+    return out
+}
+
+fn (v *Value) At(path string) *Value {
+    var* cur = v
+    var* start = 0
+    for i in 0..len(path) + 1 {
+        if i < len(path) && path[i] != '.' {
+            continue
+        }
+        var* seg = path[start:i]
+        start = i + 1
+        if seg == "" {
+            continue
+        }
+        if cur.kind == Array {
+            var* idx, ok = parseInt64(seg)
+            if !ok {
+                return nullValue()
+            }
+            cur = cur.Index(int(idx))
+        } else {
+            cur = cur.Get(seg)
+        }
+    }
+    return cur
+}
+
+fn (v *Value) Raw() string {
+    var* out []string = []
+    writeValue(v, &out, "", "", 0)
+    return joinParts(out)
+}
+
+fn joinParts(parts []string) string {
+    var* out = ""
+    var* chunk = ""
+    for p in parts {
+        chunk += p
+        if len(chunk) > 4096 {
+            out += chunk
+            chunk = ""
+        }
+    }
+    return out + chunk
+}
+
+fn writeValue(v *Value, out *[]string, prefix string, indent string, level int) {
+    if v.kind == Null {
+        *out = append(*out, "null")
+        return
+    }
+    if v.kind == Bool || v.kind == Number {
+        *out = append(*out, v.text)
+        return
+    }
+    if v.kind == String {
+        *out = append(*out, Quote(v.text))
+        return
+    }
+    var* open = "["
+    var* close = "]"
+    if v.kind == Object {
+        open = "{"
+        close = "}"
+    }
+    *out = append(*out, open)
+    if len(v.items) == 0 {
+        *out = append(*out, close)
+        return
+    }
+    var* pretty = indent != "" || prefix != ""
+    for i in 0..len(v.items) {
+        if i > 0 {
+            *out = append(*out, ",")
+        }
+        if pretty {
+            *out = append(*out, "\n" + prefix + repeat(indent, level + 1))
+        }
+        if v.kind == Object {
+            *out = append(*out, Quote(v.keys[i]))
+            *out = append(*out, ":")
+            if pretty {
+                *out = append(*out, " ")
+            }
+        }
+        writeValue(v.items[i], out, prefix, indent, level + 1)
+    }
+    if pretty {
+        *out = append(*out, "\n" + prefix + repeat(indent, level))
+    }
+    *out = append(*out, close)
+}
+
+fn repeat(s string, n int) string {
+    var* out = ""
+    for i in 0..n {
+        out += s
+    }
+    return out
+}
+
+fn Compact(data string) (string, string) {
+    var* v, err = Parse(data)
+    if err != "" {
+        return "", err
+    }
+    return v.Raw(), ""
+}
+
+fn Indent(data string, prefix string, indent string) (string, string) {
+    var* v, err = Parse(data)
+    if err != "" {
+        return "", err
+    }
+    var* out []string = []
+    writeValue(v, &out, prefix, indent, 0)
+    return joinParts(out), ""
+}
+
+fn parseInt64(s string) (int64, bool) {
+    var* n = len(s)
+    if n == 0 {
+        return 0, false
+    }
+    var* i = 0
+    var* neg = false
+    if s[0] == '-' {
+        neg = true
+        i = 1
+        if n == 1 {
+            return 0, false
+        }
+    }
+    var* acc uint64 = 0
+    while i < n {
+        var* ch = s[i]
+        if !isDigit(ch) {
+            return 0, false
+        }
+        var* d = uint64(int(ch) - int('0'))
+        if acc > (18446744073709551615 - d) / 10 {
+            return 0, false
+        }
+        acc = acc * 10 + d
+        i++
+    }
+    if neg {
+        if acc > 9223372036854775808 {
+            return 0, false
+        }
+        if acc == 9223372036854775808 {
+            return -9223372036854775807 - 1, true
+        }
+        return -int64(acc), true
+    }
+    if acc > 9223372036854775807 {
+        return 0, false
+    }
+    return int64(acc), true
+}
+
+fn parseUint64(s string) (uint64, bool) {
+    var* n = len(s)
+    if n == 0 {
+        return 0, false
+    }
+    var* acc uint64 = 0
+    for i in 0..n {
+        var* ch = s[i]
+        if !isDigit(ch) {
+            return 0, false
+        }
+        var* d = uint64(int(ch) - int('0'))
+        if acc > (18446744073709551615 - d) / 10 {
+            return 0, false
+        }
+        acc = acc * 10 + d
+    }
+    return acc, true
+}
