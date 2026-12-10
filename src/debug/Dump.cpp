@@ -394,13 +394,15 @@ namespace pgt
             Node root = group("Program", "package " + p.package, 1, 1);
             for (const Import &imp : p.imports)
                 root.kids.push_back(node("Import", "#use " + quote(imp.path), imp));
+            for (const Link &l : p.links)
+                root.kids.push_back(node("Link", "#link " + quote(l.lib), l));
             for (const auto &g : p.globals)
                 root.kids.push_back(varDecl(*g));
             for (const StructDecl &s : p.structs)
             {
                 Node n = node("Struct", "struct " + s.name, s);
                 for (const Field &f : s.fields)
-                    n.kids.push_back(node("Field", f.name + " " + f.type.text(), f));
+                    n.kids.push_back(node("Field", f.name + " " + f.type.text() + (f.tag.empty() ? "" : " " + quote(f.tag)), f));
                 root.kids.push_back(std::move(n));
             }
             for (const InterfaceDecl &i : p.interfaces)
@@ -653,7 +655,7 @@ namespace pgt
             Node full = program(p);
             Node root = group("Program", "package " + p.package, 1, 1);
             const std::pair<const char *, const char *> sections[] = {
-                {"imports", "Import"}, {"constants and variables", "Global"}, {"structs", "Struct"},
+                {"imports", "Import"}, {"links", "Link"}, {"constants and variables", "Global"}, {"structs", "Struct"},
                 {"interfaces", "Interface"}, {"functions", "Function"}, {"exit code", "ExitCode"}};
             auto sectionOf = [](const std::string &kind) -> std::string {
                 if (kind == "Const" || kind == "VarDecl")
