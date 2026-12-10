@@ -200,7 +200,8 @@ fn (db *DB) Save(value any) *DB {
         }
         var* err = ""
         for i in 0..tg.count() {
-            var* one = work.saveOne(tg.schema, tg.elem(i))
+            var* one, rows = work.saveOne(tg.schema, tg.elem(i))
+            n.RowsAffected += rows
             if one != "" {
                 err = one
                 break
@@ -209,14 +210,15 @@ fn (db *DB) Save(value any) *DB {
         n.Error = work.atomicEnd(a, err)
         return n
     }
-    var* err = n.saveOne(tg.schema, tg.base)
+    var* err, rows = n.saveOne(tg.schema, tg.base)
     n.Error = err
+    n.RowsAffected = rows
     return n
 }
 
-fn (db *DB) saveOne(sch *Schema, base *byte) string {
+fn (db *DB) saveOne(sch *Schema, base *byte) (string, int64) {
     if sch.PK == nil || sch.PK.isZero(base) {
-        return db.createPtr(sch, base)
+        return db.createPtr(sch, base), 1
     }
     var* tg = &target{schema: sch, kind: tgSingle, base: base, elemType: sch.Type}
     var* sets []setItem = []
@@ -229,12 +231,12 @@ fn (db *DB) saveOne(sch *Schema, base *byte) string {
     sc.st.unscoped = db.st.unscoped
     var* upd = sc.runUpdate(sets, tg)
     if upd.Error != "" {
-        return upd.Error
+        return upd.Error, 0
     }
     if upd.RowsAffected == 0 {
-        return db.createPtr(sch, base)
+        return db.createPtr(sch, base), 1
     }
-    return ""
+    return "", upd.RowsAffected
 }
 
 fn (db *DB) createPtr(sch *Schema, base *byte) string {

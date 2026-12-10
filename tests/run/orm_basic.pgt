@@ -72,7 +72,9 @@ fn show(db *orm.DB, q string) {
 
 struct Legacy {
     ID int64
-    Name string
+    Name string `orm:"not null;index"`
+    Tag string `orm:"unique"`
+    Rank int `orm:"default:7;index:idx_rank_tag,unique"`
 }
 
 struct Counter {
@@ -92,19 +94,21 @@ fn main() {
         fmt.Println("open: ", err)
         return
     }
-    db.Exec("CREATE TABLE legacies (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
-    db.Exec("INSERT INTO legacies (name) VALUES ('old')")
+    db.Exec("CREATE TABLE legacies (id INTEGER PRIMARY KEY AUTOINCREMENT)")
+    db.Exec("INSERT INTO legacies DEFAULT VALUES")
     fmt.Println("migrate: ", db.AutoMigrate(User{}, Category{}, Box{}, Named{}, Legacy{}))
     fmt.Println("migrate again: ", db.AutoMigrate(User{}, Category{}, Box{}, Named{}))
     show(db, "SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name")
     show(db, "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name")
     show(db, "PRAGMA table_info(boxes)")
 
-    var* mdb = db.Table("legacies")
-    fmt.Println(mdb.Error == "")
-    db.Exec("ALTER TABLE legacies ADD COLUMN extra TEXT")
-    fmt.Println("migrate legacy: ", db.AutoMigrate(Legacy{}))
     show(db, "PRAGMA table_info(legacies)")
+    fmt.Println("migrate legacy: ", db.AutoMigrate(Legacy{}, Counter{}))
+    show(db, "PRAGMA table_info(legacies)")
+    var* old Legacy
+    db.First(&old)
+    fmt.Println("legacy row: ", old.ID, " [", old.Name, "]")
+    show(db, "SELECT name FROM sqlite_master WHERE type = 'index' AND tbl_name = 'legacies'")
 
     var* ann = User{Name: "ann", Email: "ann@x.io", Age: 30, Score: 1.5, Active: true, Avatar: [byte(1), byte(2), byte(3)]}
     var* r = db.Create(&ann)
@@ -226,6 +230,98 @@ fn main() {
     db.Model(&User{}).Where("age > ?", 20).Order("age").Pluck("age", &ageList)
     fmt.Println("pluck int: ", ageList)
 
+    var* grp []User
+    db.Select("active, count(*) as age").Group("active").Having("count(*) > ?", 2).Find(&grp)
+    fmt.Println("group having: ", len(grp), " ", grp[0].Age)
+
+    var* total int64
+    db.Raw("SELECT count(*) FROM users WHERE age > ?", 18).Scan(&total)
+    fmt.Println("raw scalar: ", total)
+    var* rawUsers []User
+    db.Raw("SELECT * FROM users WHERE age < ? ORDER BY id", 26).Scan(&rawUsers)
+    fmt.Println("raw struct: ", names(rawUsers))
+    var* rawName string
+    db.Raw("SELECT name FROM users WHERE id = ?", 2).Scan(&rawName)
+    fmt.Println("raw string: ", rawName)
+    var* rawNames []string
+    db.Raw("SELECT name FROM users ORDER BY id DESC").Scan(&rawNames)
+    fmt.Println("raw list: ", rawNames)
+    var* joined []User
+    db.Joins("JOIN boxes ON boxes.user_id = users.id AND boxes.label = ?", "mine").Find(&joined)
+    fmt.Println("join: ", len(joined))
+
+    var* er = db.Exec("UPDATE users SET age = age + ? WHERE name = ?", 1, "bob")
+    fmt.Println("exec: ", er.RowsAffected, " ", er.Error == "")
+    var* er2 = db.Exec("UPDATE nothing SET x = 1")
+    fmt.Println("exec bad: ", er2.Error)
+    var* badq = db.Table("nope").Find(&all)
+    fmt.Println("bad table: ", badq.Error)
+
+    var* ur = db.Model(&bob).Update("age", 31)
+    fmt.Println("update: ", ur.RowsAffected, " ", ur.Error == "", " ", bob.Age)
+    var* chk User
+    db.First(&chk, bob.ID)
+    fmt.Println("after update: ", chk.Age, " ", chk.UpdatedAt >= chk.CreatedAt)
+    var* ur2 = db.Model(&User{}).Where("name = ?", "cat").Update("age", 26)
+    fmt.Println("update where: ", ur2.RowsAffected)
+    var* ur3 = db.Model(&bob).Updates(map[string]any{"name": "bobby", "age": 32})
+    fmt.Println("updates map: ", ur3.RowsAffected, " ", bob.Name, " ", bob.Age)
+    var* ur4 = db.Model(&bob).Updates(User{Name: "robert", Age: 0, Score: 9.5})
+    fmt.Println("updates struct: ", ur4.RowsAffected, " ", bob.Name, " ", bob.Age, " ", bob.Score)
+    db.First(&chk, bob.ID)
+    fmt.Println("after updates: ", chk.Name, " ", chk.Age, " ", chk.Score)
+    var* ur5 = db.Table("users").Where("id = ?", ann.ID).Update("age", 33)
+    fmt.Println("update table: ", ur5.RowsAffected)
+    var* mw = db.Model(&User{}).Update("age", 1)
+    fmt.Println("missing where: ", mw.Error)
+    var* mw2 = db.Table("users").Updates(map[string]any{"age": 1})
+    fmt.Println("missing where 2: ", mw2.Error)
+    var* gw = db.AllowGlobalUpdate().Model(&User{}).Where("id > ?", 0).Update("score", 2.5)
+    fmt.Println("global: ", gw.Error == "", " ", gw.RowsAffected)
+
+    ann.Name = "anna"
+    ann.Age = 34
+    var* sv = db.Save(&ann)
+    fmt.Println("save update: ", sv.Error == "", " ", sv.RowsAffected)
+    db.First(&chk, ann.ID)
+    fmt.Println("after save: ", chk.Name, " ", chk.Age)
+    var* fresh = User{Name: "fay", Email: "fay@x.io", Age: 22}
+    var* sv2 = db.Save(&fresh)
+    fmt.Println("save insert: ", sv2.Error == "", " ", fresh.ID)
+    var* ghost = User{ID: 500, Name: "ghost", Email: "g@x.io"}
+    db.Save(&ghost)
+    var* gcheck User
+    db.First(&gcheck, 500)
+    fmt.Println("save upsert: ", gcheck.Name)
+
+    var* dr = db.Delete(&fresh)
+    fmt.Println("delete: ", dr.RowsAffected, " ", dr.Error == "")
+    var* dr2 = db.Delete(&User{}, ghost.ID)
+    fmt.Println("delete pk: ", dr2.RowsAffected)
+    var* dr3 = db.Where("name = ?", "eve").Delete(&User{})
+    fmt.Println("delete where: ", dr3.RowsAffected)
+    var* dr4 = db.Delete(&User{})
+    fmt.Println("delete no where: ", dr4.Error)
+    var* dr5 = db.Delete(&User{}, "age > ?", 1000)
+    fmt.Println("delete none: ", dr5.RowsAffected, " ", dr5.Error == "")
+    var* delIds []int64 = [2, 3]
+    var* dr6 = db.Where("age > ?", 0).Delete(&User{}, delIds)
+    fmt.Println("delete conds: ", dr6.RowsAffected)
+    db.Model(&User{}).Count(&cnt)
+    fmt.Println("left: ", cnt)
+    var* dr7 = db.AllowGlobalUpdate().Delete(&User{})
+    fmt.Println("delete all: ", dr7.RowsAffected, " ", dr7.Error == "")
+
+    var* named = Named{Code: "a", N: 1}
+    check("named", db.Create(&named))
+    var* nres Named
+    db.First(&nres, "code = ?", "a")
+    fmt.Println("string pk: ", nres.Code, " ", nres.N)
+    var* dbg = db.Debug().Model(&Counter{}).Where("hits > ?", 5).Order("id")
+    var* cs []Counter
+    dbg.Find(&cs)
+    db.Debug().Create(&Counter{Hits: 3})
+    fmt.Println("close: ", db.Close())
 }
 
 return 0
