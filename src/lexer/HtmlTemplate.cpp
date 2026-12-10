@@ -191,7 +191,7 @@ namespace pgt
                     Frame &f = top(FrameKind::If, "else", p);
                     if (f.hasElse)
                         throw CompileError("second 'else' in html block", p.line, p.col);
-                    noArgs(rest, "else", p);
+                    noArgs(rest, "else");
                     f.hasElse = true;
                     f.names.clear();
                     push(Tok::RBrace, "}", p.line, p.col);
@@ -201,7 +201,7 @@ namespace pgt
                 else if (head.kind == Tok::Ident && (word == "endif" || word == "endfor"))
                 {
                     top(word == "endif" ? FrameKind::If : FrameKind::For, word.c_str(), p);
-                    noArgs(rest, word, p);
+                    noArgs(rest, word);
                     frames_.pop_back();
                     push(Tok::RBrace, "}", p.line, p.col);
                 }
@@ -307,7 +307,7 @@ namespace pgt
                     throw CompileError(msg, p.line, p.col);
             }
 
-            static void noArgs(const std::vector<Token> &t, const std::string &word, const Part &p)
+            static void noArgs(const std::vector<Token> &t, const std::string &word)
             {
                 if (!t.empty())
                     throw CompileError("unexpected " + std::string(tokName(t[0].kind)) + " after '" + word +
