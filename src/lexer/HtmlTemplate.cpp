@@ -169,7 +169,7 @@ namespace pgt
                     push(Tok::KwIf, "if", p.line, p.col);
                     append(words(rest));
                     push(Tok::LBrace, "{", p.line, p.col);
-                    frames_.push_back(Frame{FrameKind::If, p.line, p.col});
+                    open(FrameKind::If, p);
                 }
                 else if (head.kind == Tok::Ident && word == "elif")
                 {
@@ -247,6 +247,15 @@ namespace pgt
             std::string acc_;
             std::vector<Frame> frames_;
 
+            void open(FrameKind kind, const Part &p)
+            {
+                Frame f;
+                f.kind = kind;
+                f.line = p.line;
+                f.col = p.col;
+                frames_.push_back(f);
+            }
+
             void push(Tok kind, const std::string &text, int line, int col)
             {
                 out_.push_back(Token{kind, text, line, col});
@@ -299,6 +308,19 @@ namespace pgt
                     segs.back().push_back(k);
                 }
                 return segs;
+            }
+
+            static size_t closing(const std::vector<Token> &t, size_t open)
+            {
+                int depth = 0;
+                for (size_t i = open; i < t.size(); ++i)
+                {
+                    if (t[i].kind == Tok::LParen)
+                        ++depth;
+                    else if (t[i].kind == Tok::RParen && --depth == 0)
+                        return i;
+                }
+                return t.size();
             }
 
             static void need(const std::vector<Token> &t, const char *msg, const Part &p)
@@ -415,8 +437,10 @@ namespace pgt
                 if (n == "join")
                 {
                     arity(0, 1);
-                    return call("Join", {v, args.empty() ? std::vector<Token>{{Tok::String, "", line, col}} : args[0]}, line,
-                                col);
+                    std::vector<Token> sep{{Tok::String, "", line, col}};
+                    if (!args.empty())
+                        sep = args[0];
+                    return call("Join", {v, sep}, line, col);
                 }
                 if (n == "truncate")
                 {
@@ -453,8 +477,7 @@ namespace pgt
                 std::vector<Token> iter = words(std::vector<Token>(rest.begin() + in + 1, rest.end()));
                 need(iter, "'for' needs something to iterate over", p);
                 if (iter.size() >= 3 && iter[0].kind == Tok::Ident && iter[0].text == "range" &&
-                    iter[1].kind == Tok::LParen && iter.back().kind == Tok::RParen &&
-                    split(std::vector<Token>(iter.begin() + 1, iter.end()), Tok::RParen, 0).size() == 2)
+                    iter[1].kind == Tok::LParen && closing(iter, 1) == iter.size() - 1)
                 {
                     std::vector<Token> inner(iter.begin() + 2, iter.end() - 1);
                     std::vector<std::vector<Token>> args = inner.empty() ? std::vector<std::vector<Token>>{} : split(inner, Tok::Comma, 0);
@@ -473,7 +496,7 @@ namespace pgt
                 append(head);
                 append(iter);
                 push(Tok::LBrace, "{", p.line, p.col);
-                frames_.push_back(Frame{FrameKind::For, p.line, p.col});
+                open(FrameKind::For, p);
             }
 
             void set(const std::vector<Token> &rest, const Part &p)
@@ -551,12 +574,28 @@ namespace pgt
             part.innerLine = line_;
             part.innerCol = col_;
             size_t start = pos_;
+            int braces = 0;
             while (true)
             {
                 if (atEnd())
                     throw CompileError(std::string("unterminated '{") + opener + "' in html block", part.line,
                                        part.col);
                 char c = peek();
+                if (part.kind != PartKind::Comment && braces > 0)
+                {
+                    if (c == '{')
+                        ++braces;
+                    else if (c == '}')
+                        --braces;
+                    advance();
+                    continue;
+                }
+                if (part.kind != PartKind::Comment && c == '{')
+                {
+                    ++braces;
+                    advance();
+                    continue;
+                }
                 if (part.kind != PartKind::Comment && (c == '"' || c == '\'' || c == '`'))
                 {
                     advance();
