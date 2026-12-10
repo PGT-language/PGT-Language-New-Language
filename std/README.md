@@ -806,3 +806,141 @@ var* db, err = sql.Open(sqlite.Open("app.db"))
 ```
 
 Ошибки — текст SQLite с префиксом `sqlite: ` (`sqlite: near "SELEKT": syntax error`). Строки передаются с копированием (`SQLITE_TRANSIENT`), `[]byte` — как BLOB (пустой массив — пустой BLOB). Типы столбцов: INTEGER в `int64`, FLOAT в `float`, TEXT в `string`, BLOB в `[]byte`, NULL в `nil`. Ограничения: `string` в PGT заканчивается нулевым байтом, поэтому текст с `\0` обрезается (блобы хранят нули). `Exec` без аргументов принимает несколько операторов через `;` (результат — последнего); с аргументами и в `Query` оператор должен быть один. `Result.LastInsertId` и `RowsAffected` берутся из `sqlite3_last_insert_rowid` и `sqlite3_changes64` после оператора. Внешние привязки (`sqlite3_open_v2`, `sqlite3_prepare_v2`, `sqlite3_step`, `sqlite3_column_*` и др.) лежат в `sqlite.pgt`; две обёртки с `SQLITE_TRANSIENT` (`bind_text`, `bind_blob`) написаны в блоке `c { }`.
+
+## orm
+
+ORM в стиле Gorm поверх `std/sql` и драйвера (`std/orm`, несколько файлов). Подключается как `#use "orm"` вместе с драйвером, например `#use "sqlite"`. Ошибки возвращаются строкой: `""` — успех. Работа со схемой (`AutoMigrate`) рассчитана на SQLite.
+
+```pgt
+#use (
+    "sqlite"
+    "orm"
+    "fmt"
+)
+
+struct User {
+    ID        int64
+    Name      string `orm:"not null"`
+    Email     string `orm:"uniqueIndex;size:255"`
+    Age       int
+    Posts     []Post
+    CreatedAt int64
+    UpdatedAt int64
+    DeletedAt int64
+}
+
+struct Post {
+    ID     int64
+    Title  string
+    UserID int64 `orm:"index"`
+    User   *User
+}
+
+var* db, err = orm.Open(sqlite.Open("app.db"))
+db.AutoMigrate(User{}, Post{})
+
+var* u = User{Name: "ann", Email: "a@x", Age: 30, Posts: [Post{Title: "first"}]}
+db.Create(&u)                                   // вставка пользователя, затем его постов с заполненным UserID
+
+var* users []User
+var* res = db.Where("age > ?", 18).Order("name").Limit(10).Find(&users)
+fmt.Println(res.Error, res.RowsAffected, len(users))
+
+var* one User
+db.Preload("Posts").First(&one, u.ID)           // первичный ключ как условие
+db.Model(&u).Update("age", 31)
+db.Delete(&u)                                   // мягкое удаление: DeletedAt получает текущее время
+
+var* e = db.Transaction(fn(tx *orm.DB) string {
+    tx.Create(&User{Name: "bob", Email: "b@x"})
+    return ""                                   // непустая строка откатывает транзакцию
+})
+```
+
+Каждый метод цепочки (`Where`, `Order`, `Model`, ...) возвращает новый `*DB` и не меняет получателя, поэтому `q := db.Where(...)` не влияет на следующие вызовы `db`, а `q` можно использовать несколько раз. Завершающие методы возвращают `*DB` с полями `Error string` и `RowsAffected int64`.
+
+| Имя | Описание |
+|---|---|
+| `Open(c sql.Connector) (*DB, string)` / `New(conn *sql.DB) *DB` | Открывает соединение через драйвер / оборачивает готовый `*sql.DB` |
+| `db.SQL() *sql.DB`, `db.Close() string` | Нижележащее соединение, закрытие |
+| `const ErrRecordNotFound` | `"record not found"`: его ставят `First`, `Last`, `Take`; `Find` не ставит |
+| `const ErrMissingWhere` | `"orm: WHERE conditions required"` |
+| `AutoMigrate(models ...any) string` | `CREATE TABLE IF NOT EXISTS` с ограничениями и внешними ключами, `ALTER TABLE ADD COLUMN` для недостающих столбцов, `CREATE INDEX IF NOT EXISTS`; ничего не удаляет |
+| `Model(ptr)`, `Table(name)` | Модель запроса / явное имя таблицы |
+| `Select(cols ...string)`, `Distinct()` | Выбираемые столбцы |
+| `Where(query any, args ...any)`, `Or(...)`, `Not(...)` | Условие: строка с `?` (срез в аргументе раскрывается в `IN (?,?,..)`), структура или `map[string]any` (равенство, у структуры только ненулевые поля), значение первичного ключа или срез ключей |
+| `Order(string)`, `Limit(int)`, `Offset(int)`, `Group(string)`, `Having(string, args...)`, `Joins(string, args...)` | Части запроса; `Joins` принимает готовый `JOIN ...` |
+| `Preload(name string)` | Загрузка связи после запроса, путь через точку (`"Posts.Comments"`) |
+| `Unscoped()`, `Debug()`, `AllowGlobalUpdate()` | Не скрывать мягко удалённые строки / печатать SQL и аргументы / разрешить `Update`, `Delete` без условий |
+| `Create(value)` | Вставка структуры или `*[]T` (каждая строка отдельным `INSERT` в одной транзакции); заполняет `ID` и метки времени, затем сохраняет связи |
+| `First(dest, conds...)`, `Last(...)`, `Take(...)`, `Find(dest, conds...)` | Чтение в указатель на структуру или на срез (`[]T` и `[]*T`); `conds` — как у `Where` |
+| `Count(*int64)`, `Pluck(column, ptrToSlice)` | Подсчёт; один столбец в `*[]string`, `*[]int`, `*[]int64`, `*[]uint64`, `*[]float`, `*[]bool`, `*[]any` |
+| `Raw(sql, args...)`, `Scan(dest)` | Сырой запрос и чтение результата в структуру, срез структур, скаляр (`*int64`, `*string`, ...) или срез скаляров |
+| `Exec(sql, args...)` | Любой оператор |
+| `Save(ptr)` | Нулевой ключ: вставка; иначе `UPDATE` всех столбцов (если строки нет, вставка) |
+| `Update(column, value)`, `Updates(map or struct)` | Обновление; у структуры берутся только ненулевые поля; поля модели в памяти тоже меняются |
+| `Delete(value, conds...)` | Удаление по ключу значения и условиям; мягкое, если есть `DeletedAt` |
+| `Begin()`, `Commit()`, `Rollback()`, `Transaction(f fn(tx *DB) string) string` | Транзакции; вложенные — через `SAVEPOINT` |
+| `TableOf(model any) string`, `Columns(model any) []string`, `ColumnName(field string) string`, `TableNameFor(structName string) string` | Имена, которые вычислит ORM |
+
+`Update`/`Updates`/`Delete` без условий и без ключа в модели возвращают `ErrMissingWhere`, пока не вызван `AllowGlobalUpdate()`.
+
+### Имена и типы
+
+Таблица — `snake_case` во множественном числе от имени структуры (`User` — `users`, `Category` — `categories`, `Box` — `boxes`, `OrderItem` — `order_items`); метод `TableName() string` у структуры (получатель по значению) переопределяет имя. Столбец — `snake_case` поля (`UserID` — `user_id`, `HTTPCode` — `http_code`). Поле `ID` целого типа — первичный ключ с автоинкрементом.
+
+| Тип поля | Столбец SQLite |
+|---|---|
+| `int`, `int64`, `uint64`, `byte`, `char`, `bool` | `INTEGER` (`bool` хранится как 0/1 и читается как `bool`) |
+| `float` | `REAL` |
+| `string` | `TEXT` (с `size:N` — `VARCHAR(N)`) |
+| `[]byte` | `BLOB` |
+| `struct`, `*struct`, `[]struct`, `[]*struct` | связи, не столбцы |
+
+### Теги `orm:"..."`
+
+Параметры разделяются `;`, регистр ключей не важен.
+
+| Параметр | Значение |
+|---|---|
+| `primaryKey` | Первичный ключ (целый ключ получает `AUTOINCREMENT`, отключается `autoIncrement:false`) |
+| `column:NAME`, `type:SQLTYPE`, `size:N` | Имя столбца, тип SQL, размер строки |
+| `not null`, `unique`, `default:VALUE` | Ограничения; число и `CURRENT_*` пишутся как есть, остальное в кавычках; нулевое поле с `default` не вставляется, ORM читает значение обратно |
+| `index`, `index:NAME`, `uniqueIndex`, `uniqueIndex:NAME` | Индексы (`idx_<table>_<column>` по умолчанию); одинаковое `NAME` у нескольких полей даёт составной индекс |
+| `-` | Игнорировать поле |
+| `foreignKey:Field`, `references:Field` | На поле связи: поле с внешним ключом и поле, на которое он ссылается |
+| `constraint:OnDelete:CASCADE,OnUpdate:SET NULL` | На поле связи: действия внешнего ключа |
+
+### Связи
+
+- belongs-to: `Post.User *User` с полем `Post.UserID` (внешний ключ в самой структуре);
+- has-one: `User.Profile *Profile` с `Profile.UserID`;
+- has-many: `User.Posts []Post` (или `[]*Post`) с `Post.UserID`;
+- по умолчанию внешний ключ называется `<ПолеСвязи>ID` (belongs-to) или `<СтруктураВладельца>ID` (has-one, has-many); `foreignKey` и `references` меняют это. Поле-структура без указателя (`Owner Person`) тоже работает.
+
+`Create` ведёт себя как Gorm: сначала создаёт родителя belongs-to (если у него нулевой ключ), затем сам объект, затем дочерние has-one/has-many с проставленным ключом; ребёнок с ненулевым ключом только получает внешний ключ (`UPDATE`). Внешние ключи создаются в `CREATE TABLE`, `PRAGMA foreign_keys` включает драйвер. `Preload` загружает связь одним запросом `IN (...)` на уровень. Связь многие-ко-многим не реализована.
+
+### Метки времени и мягкое удаление
+
+Поля `CreatedAt` и `UpdatedAt` целого типа хранят секунды Unix (`time.Now()`): `Create` заполняет их, если они равны нулю, `Update`, `Updates`, `Save` обновляют `UpdatedAt`. `time.Time` в `std/time` нет, поэтому он не поддерживается. Поле `DeletedAt` целого типа включает мягкое удаление: `0` — строка жива (`NOT NULL DEFAULT 0`), `Delete` записывает текущее время, все запросы получают условие `deleted_at = 0`, `Unscoped()` его снимает, `Unscoped().Delete` удаляет строку по-настоящему.
+
+### Хуки
+
+Методы модели с получателем-указателем, которые ORM проверяет через утверждение типа: `BeforeSave`, `AfterSave`, `BeforeCreate`, `AfterCreate`, `BeforeUpdate`, `AfterUpdate`, `BeforeDelete`, `AfterDelete`, `AfterFind`, все вида `fn (m *Model) BeforeCreate(tx *orm.DB) string`. Непустая строка прерывает операцию, и объемлющая транзакция откатывается: `Create`, `Save`, `Update`, `Updates`, `Delete` и `AutoMigrate` выполняются в транзакции (в уже открытой — в `SAVEPOINT`). Хук получает `tx` — сессию на той же транзакции.
+
+```pgt
+fn (u *User) BeforeCreate(tx *orm.DB) string {
+    if u.Name == "" {
+        return "name is required"
+    }
+    return ""
+}
+```
+
+### Ограничения
+
+- Литерал `fn` не захватывает локальные переменные, поэтому в `Transaction` состояние передаётся через `tx` и глобальные переменные.
+- Паника внутри `Transaction` не перехватывается (в языке нет `recover`): программа завершается, незавершённая транзакция SQLite отбрасывается.
+- Хуки и `TableName` с получателем-указателем находятся только для типов `*T`, которые в программе уже передавались как `any` (например `&u` в `Create`) или встречаются в полях; для `[]T` без такого указателя хуки пропускаются.
+- Схема кэшируется по имени типа: одноимённые структуры из разных пакетов не различаются. Составной первичный ключ создаётся в DDL, но операции модели используют первый ключ.
+- В `ALTER TABLE ADD COLUMN` внешний ключ и `UNIQUE` в самом столбце не добавляются (для `unique` создаётся уникальный индекс `uni_<table>_<column>`), а `NOT NULL` без `default` получает нулевое значение по умолчанию.
