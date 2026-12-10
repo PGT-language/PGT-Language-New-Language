@@ -1,9 +1,9 @@
 package conv
 
-#use (
-    "unsafe"
-    "c"
-)
+#use "unsafe"
+
+extern fn calloc(count int64, size int64) *byte
+extern fn free(p *byte)
 
 fn Bytes(s string) []byte {
     var* n = len(s)
@@ -19,9 +19,9 @@ fn FromBytes(b []byte) string {
     if n == 0 {
         return ""
     }
-    var* p = c.Calloc(1, int64(n) + 1)
+    var* p = calloc(1, int64(n) + 1)
     unsafe.Copy(p, unsafe.BytesData(b), int64(n))
-    var* s = c.GoString(p)
-    c.Free(p)
+    var* s = unsafe.StringAt(p)
+    free(p)
     return s
 }
