@@ -732,3 +732,77 @@ for e in html.Check("<div><span>x</div></b>") {
 Неявные закрытия: `p` закрывается следующим блочным элементом (`div p ul ol table h1`-`h6 section header footer nav article aside form pre blockquote hr` и др.), `li` закрывает предыдущий `li`, `dt` и `dd` закрывают друг друга, `tr`, `td`, `th`, `thead`, `tbody`, `tfoot`, `option`, `optgroup` закрывают предыдущего соседа своего вида. Закрывающий тег закрывает все открытые элементы до подходящего; лишний закрывающий тег игнорируется; незакрытые элементы в конце ввода закрываются. Элементы `html`, `head` и `body` сами не создаются.
 
 `Check` сообщает: `unclosed element <x>` (кроме элементов с необязательным закрывающим тегом: `html head body p li dt dd tr td th option thead tbody tfoot colgroup`), `stray end tag </x>`, `end tag for void element </x>`, `unterminated comment`, `unterminated tag`, `duplicate attribute 'x'`.
+
+## sql
+
+Общий доступ к базам данных, как `database/sql` в Go (`std/sql`, несколько файлов). Подключается как `#use "sql"`, сам по себе работает только вместе с драйвером (например, `std/sqlite`). Ошибки возвращаются строкой: `""` — успех. Соединение одно, без пула.
+
+```pgt
+#use (
+    "sqlite"
+    "fmt"
+    "sql"
+)
+
+var* db, err = sql.Open(sqlite.Open(":memory:"))
+db.Exec("CREATE TABLE u (id INTEGER PRIMARY KEY, name TEXT, age INTEGER)")
+var* res, e = db.Exec("INSERT INTO u (name, age) VALUES (?, ?)", "bob", 30)
+fmt.Println(res.LastInsertId, res.RowsAffected)
+
+var* rows, qe = db.Query("SELECT id, name FROM u WHERE age > ?", 18)
+while rows.Next() {
+    var* id int64
+    var* name string
+    rows.Scan(&id, &name)
+    fmt.Println(id, name)
+}
+var* age int
+if db.QueryRow("SELECT age FROM u WHERE id = ?", 99).Scan(&age) == sql.ErrNoRows {
+    fmt.Println("no such user")
+}
+```
+
+| Имя | Описание |
+|---|---|
+| `Open(c Connector) (*DB, string)` | Подключается через драйвер |
+| `const ErrNoRows` | `"sql: no rows in result set"`: его возвращают `Row.Scan` и `Stmt.QueryRow`, когда строк нет |
+| `struct Result { LastInsertId int64; RowsAffected int64 }` | Итог `Exec` |
+| `db.Exec(query, args...) (Result, string)` | Запрос без строк результата |
+| `db.Query(query, args...) (*Rows, string)` | Запрос со строками; `Rows` закрывается сам после последней строки или ошибки, но можно вызвать `Close()` раньше |
+| `db.QueryRow(query, args...) *Row` | Одна строка: ошибки откладываются до `Scan` |
+| `db.Prepare(query) (*Stmt, string)` | Подготовленный запрос: `Exec(args...)`, `Query(args...)`, `QueryRow(args...)`, `Close()` |
+| `db.Begin() (*Tx, string)` | Транзакция: `Exec`, `Query`, `QueryRow`, `Prepare`, `Commit() string`, `Rollback() string`; повторный `Commit`/`Rollback` даёт ошибку. На одном соединении одновременно только одна транзакция |
+| `db.DriverName() string`, `db.Close() string` | Имя драйвера, закрытие (открытая транзакция откатывается) |
+| `rows.Next() bool`, `rows.Err() string`, `rows.Close()` | Обход строк |
+| `rows.Columns() []string`, `rows.Values() []any` | Имена столбцов и значения текущей строки: `nil`, `int64`, `float`, `string`, `[]byte` |
+| `rows.Scan(dest...) string`, `row.Scan(dest...) string` | Копирование столбцов в указатели |
+
+Аргументы запроса: `int`, `int64`, `uint64` (не больше `9223372036854775807`), `char`, `byte`, `float`, `bool` (хранится как 1/0), `string`, `[]byte`, `nil` (NULL). Другой тип — ошибка `sql: unsupported type ... in argument N`.
+
+Приёмники `Scan`: `*int`, `*int64`, `*uint64`, `*float`, `*bool`, `*string`, `*[]byte`, `*any`. NULL даёт нулевое значение (для `*any` — `nil`). Преобразования: число в `*string` даёт десятичную запись; текст в числа разбирается (иначе ошибка); `*bool` из числа (`!= 0`) или текста `1/0/true/false/t/f`; `*int` проверяет диапазон 32 бит; `*[]byte` и `*any` получают копию блоба. Неверное число приёмников или несовместимое значение — ошибка с номером и именем столбца.
+
+Драйверу нужно реализовать интерфейсы:
+
+| Интерфейс | Методы |
+|---|---|
+| `Connector` | `Connect() (DriverConn, string)`, `DriverName() string` |
+| `DriverConn` | `Prepare(query string) (DriverStmt, string)`, `Begin() string`, `Commit() string`, `Rollback() string`, `Close() string` |
+| `DriverStmt` | `Exec(args []any) (Result, string)`, `Query(args []any) (DriverRows, string)`, `Close() string` |
+| `DriverRows` | `Columns() []string`, `Next() (bool, string)`, `Values() []any`, `Close() string` |
+
+Аргументы приходят драйверу уже приведёнными к `nil`, `int64`, `float`, `string`, `[]byte`. `Next` возвращает `false` без ошибки в конце данных.
+
+## sqlite
+
+Драйвер SQLite 3 для `std/sql` поверх системной `libsqlite3` (`std/sqlite`, нужны `libsqlite3` и `sqlite3.h`). Файл пакета содержит `#link "sqlite3"`, поэтому программа линкуется с `-lsqlite3` сама. Подключается как `#use "sqlite"` вместе с `#use "sql"`.
+
+| Функция | Описание |
+|---|---|
+| `Open(dsn string) sql.Connector` | `dsn` — путь к файлу (создаётся, если нет), `":memory:"` или `file:` URI. Открывает с `READWRITE\|CREATE\|URI`, задаёт `busy_timeout` 5000 мс и `PRAGMA foreign_keys = ON` |
+| `Version() string` | Версия `libsqlite3` |
+
+```pgt
+var* db, err = sql.Open(sqlite.Open("app.db"))
+```
+
+Ошибки — текст SQLite с префиксом `sqlite: ` (`sqlite: near "SELEKT": syntax error`). Строки передаются с копированием (`SQLITE_TRANSIENT`), `[]byte` — как BLOB (пустой массив — пустой BLOB). Типы столбцов: INTEGER в `int64`, FLOAT в `float`, TEXT в `string`, BLOB в `[]byte`, NULL в `nil`. Ограничения: `string` в PGT заканчивается нулевым байтом, поэтому текст с `\0` обрезается (блобы хранят нули). `Exec` без аргументов принимает несколько операторов через `;` (результат — последнего); с аргументами и в `Query` оператор должен быть один. `Result.LastInsertId` и `RowsAffected` берутся из `sqlite3_last_insert_rowid` и `sqlite3_changes64` после оператора. Внешние привязки (`sqlite3_open_v2`, `sqlite3_prepare_v2`, `sqlite3_step`, `sqlite3_column_*` и др.) лежат в `sqlite.pgt`; две обёртки с `SQLITE_TRANSIENT` (`bind_text`, `bind_blob`) написаны в блоке `c { }`.
