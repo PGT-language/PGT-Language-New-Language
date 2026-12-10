@@ -1,0 +1,9 @@
+// error: 4:7: error: invalid library name "-o x" in '#link'
+package main
+
+#link "-o x"
+
+fn main() {
+}
+
+return 0

@@ -1,0 +1,6 @@
+ID [orm:"primaryKey" json:"id"] orm=primaryKey json=id
+Name [orm:"column:full_name;not null"] orm=column:full_name;not null json=
+Nick [orm:"column:full_name;not null"] orm=column:full_name;not null json=
+Age [] orm= json=
+3
+{1 a b 3}
