@@ -515,6 +515,9 @@ namespace pgt
         bool usesAsm = false;
         bool usesC = false;
         bool usesHtml = false;
+        bool usesSql = false;
+        int sqlLine = 0;
+        int sqlCol = 0;
     };
 
 }

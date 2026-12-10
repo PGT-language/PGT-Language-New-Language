@@ -199,6 +199,15 @@ namespace pgt
                 prog.usesC = true;
             if (toks_[i].kind == Tok::KwHtml)
                 prog.usesHtml = true;
+            if (toks_[i].kind == Tok::KwSql)
+            {
+                if (!prog.usesSql)
+                {
+                    prog.sqlLine = toks_[i].line;
+                    prog.sqlCol = toks_[i].col;
+                }
+                prog.usesSql = true;
+            }
             if (toks_[i].kind == Tok::KwMap ||
                 (toks_[i].kind == Tok::Ident && (toks_[i].text == "has" || toks_[i].text == "delete") &&
                  toks_[i + 1].kind == Tok::LParen && (i == 0 || toks_[i - 1].kind != Tok::Dot)))
@@ -1239,6 +1248,44 @@ namespace pgt
             node->body = parseBlock("after 'html'");
             node->acc = static_cast<const VarDecl &>(*node->body.front()).name;
             return node;
+        }
+        case Tok::KwSql:
+        {
+            std::string text = t.text;
+            int baseLine = t.line, baseCol = t.col;
+            advance();
+            sqlValidate(text, baseLine, baseCol);
+            std::string kw = sqlFirstKeyword(text);
+            std::string method;
+            if (kw == "SELECT" || kw == "WITH")
+                method = "Query";
+            else if (kw == "INSERT" || kw == "UPDATE" || kw == "DELETE" || kw == "CREATE" || kw == "DROP")
+                method = "Exec";
+            else
+                throw CompileError("unsupported SQL statement in sql block: '" + (kw.empty() ? std::string("?") : kw) +
+                                       "' (expected SELECT, INSERT, UPDATE, DELETE, CREATE or DROP)",
+                                   baseLine, baseCol);
+            std::vector<std::string> params;
+            std::string sqlText = sqlTransform(text, params);
+            Token dbTok = t;
+            dbTok.text = "db";
+            auto recv = make<VarRef>(dbTok);
+            recv->name = "db";
+            auto sel = make<Selector>(t);
+            sel->base = std::move(recv);
+            sel->name = method;
+            auto call = make<Call>(t);
+            call->callee = std::move(sel);
+            auto lit = make<StringLit>(t);
+            lit->value = sqlText;
+            call->args.push_back(std::move(lit));
+            for (const std::string &pn : params)
+            {
+                auto ref = make<VarRef>(t);
+                ref->name = pn;
+                call->args.push_back(std::move(ref));
+            }
+            return call;
         }
         case Tok::String:
         {

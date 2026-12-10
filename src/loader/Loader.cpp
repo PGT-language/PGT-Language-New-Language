@@ -142,7 +142,8 @@ namespace pgt
                                 (target->importPath == "maps" && p.usesMaps) ||
                                 (target->importPath == "asm" && p.usesAsm) ||
                                 (target->importPath == "c" && p.usesC) ||
-                                (target->importPath == "html" && p.usesHtml);
+                                (target->importPath == "html" && p.usesHtml) ||
+                                (target->importPath == "sql" && p.usesSql);
                     if (!used)
                         failAt("\"" + imp.path + "\" imported and not used", p.file, imp.line, imp.col);
                 }
