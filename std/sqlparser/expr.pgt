@@ -1,0 +1,565 @@
+package sqlparser
+
+struct parser {
+    toks []Token
+    pos int
+    err string
+}
+
+fn (p *parser) tokAt(off int) Token {
+    var* i = p.pos + off
+    if i < 0 || i >= len(p.toks) {
+        return Token{Kind: TokEOF, Line: 0, Col: 0}
+    }
+    return p.toks[i]
+}
+
+fn (p *parser) cur() Token {
+    return p.tokAt(0)
+}
+
+fn (p *parser) next() Token {
+    var* t = p.cur()
+    if p.pos < len(p.toks) {
+        p.pos += 1
+    }
+    return t
+}
+
+fn (p *parser) atEOF() bool {
+    return p.cur().Kind == TokEOF
+}
+
+fn (p *parser) isKw(word string) bool {
+    return isKeyword(p.cur(), word)
+}
+
+fn (p *parser) tokIsKw(off int, word string) bool {
+    return isKeyword(p.tokAt(off), word)
+}
+
+fn (p *parser) acceptKw(word string) bool {
+    if p.isKw(word) {
+        p.next()
+        return true
+    }
+    return false
+}
+
+fn (p *parser) expectKw(word string) {
+    if !p.acceptKw(word) {
+        p.failHere("expected " + word)
+    }
+}
+
+fn (p *parser) isPunct(s string) bool {
+    var* t = p.cur()
+    return t.Kind == TokPunct && t.Text == s
+}
+
+fn (p *parser) tokIsPunct(off int, s string) bool {
+    var* t = p.tokAt(off)
+    return t.Kind == TokPunct && t.Text == s
+}
+
+fn (p *parser) acceptPunct(s string) bool {
+    if p.isPunct(s) {
+        p.next()
+        return true
+    }
+    return false
+}
+
+fn (p *parser) expectPunct(s string) {
+    if !p.acceptPunct(s) {
+        p.failHere("expected '" + s + "'")
+    }
+}
+
+fn (p *parser) failHere(msg string) {
+    if p.err != "" {
+        return
+    }
+    var* t = p.cur()
+    var* near = t.Text
+    if t.Kind == TokEOF {
+        near = "end of input"
+    }
+    p.err = str(t.Line) + ":" + str(t.Col) + ": " + msg + " near '" + near + "'"
+}
+
+fn (p *parser) failAt(line int, col int, msg string) {
+    if p.err == "" {
+        p.err = str(line) + ":" + str(col) + ": " + msg
+    }
+}
+
+fn isClauseWord(w string) bool {
+    switch w {
+        case "FROM", "WHERE", "GROUP", "ORDER", "LIMIT", "OFFSET", "HAVING",
+            "UNION", "INTERSECT", "EXCEPT", "JOIN", "INNER", "LEFT", "RIGHT",
+            "FULL", "CROSS", "OUTER", "ON", "USING", "WINDOW", "FETCH",
+            "VALUES", "SET", "INTO", "RETURNING", "WHEN", "THEN", "ELSE", "END" {
+            return true
+    }
+    return false
+}
+
+fn isReservedWord(w string) bool {
+    switch w {
+        case "AND", "OR", "NOT", "IN", "LIKE", "BETWEEN", "IS", "CASE", "AS",
+            "DISTINCT", "ALL", "ASC", "DESC", "NULLS", "SELECT", "INSERT",
+            "UPDATE", "DELETE", "CREATE", "DROP", "TABLE", "INDEX", "PRIMARY",
+            "KEY", "DEFAULT", "CHECK", "CONSTRAINT", "FOREIGN", "REFERENCES" {
+            return true
+    }
+    return false
+}
+
+fn (p *parser) parseOptionalAlias() string {
+    if p.acceptKw("AS") {
+        var* t = p.cur()
+        if t.Kind == TokIdent || t.Kind == TokString {
+            p.next()
+            return t.Text
+        }
+        p.failHere("expected alias after AS")
+        return ""
+    }
+    var* t = p.cur()
+    if t.Kind != TokIdent {
+        return ""
+    }
+    if t.Quoted {
+        p.next()
+        return t.Text
+    }
+    var* w = upper(t.Text)
+    if isClauseWord(w) || isReservedWord(w) {
+        return ""
+    }
+    p.next()
+    return t.Text
+}
+
+fn (p *parser) parseIdentName() string {
+    var* t = p.cur()
+    if t.Kind != TokIdent {
+        p.failHere("expected identifier")
+        return ""
+    }
+    p.next()
+    return t.Text
+}
+
+fn columnField(name string) string {
+    var* out = name
+    for i in 0..len(name) {
+        if name[i] == '.' {
+            out = name[i + 1:]
+        }
+    }
+    return out
+}
+
+fn (p *parser) parseQualifiedName() string {
+    var* name = p.parseIdentName()
+    while p.isPunct(".") && p.tokAt(1).Kind == TokIdent {
+        p.next()
+        name += "." + p.next().Text
+    }
+    return name
+}
+
+fn (p *parser) skipBalancedParens() {
+    var* depth = 0
+    while !p.atEOF() {
+        var* t = p.next()
+        if t.Kind == TokPunct && t.Text == "(" {
+            depth += 1
+        }
+        if t.Kind == TokPunct && t.Text == ")" {
+            depth -= 1
+            if depth <= 0 {
+                return
+            }
+        }
+    }
+}
+
+fn (p *parser) parseTypeName() string {
+    var* t = p.cur()
+    if t.Kind != TokIdent {
+        p.failHere("expected type name")
+        return ""
+    }
+    var* out = upper(p.next().Text)
+    while true {
+        if p.acceptPunct("(") {
+            var* inner = ""
+            var* depth = 1
+            while !p.atEOF() && depth > 0 {
+                var* x = p.next()
+                if x.Kind == TokPunct && x.Text == "(" {
+                    depth += 1
+                    inner += "("
+                } else if x.Kind == TokPunct && x.Text == ")" {
+                    depth -= 1
+                    if depth > 0 {
+                        inner += ")"
+                    }
+                } else {
+                    inner += x.Text
+                }
+            }
+            out += "(" + inner + ")"
+            continue
+        }
+        var* w = ""
+        if p.cur().Kind == TokIdent && !p.cur().Quoted {
+            w = upper(p.cur().Text)
+        }
+        switch w {
+            case "PRECISION", "VARYING", "UNSIGNED", "SIGNED", "WITH", "WITHOUT", "TIME", "ZONE" {
+                p.next()
+                out += " " + w
+            }
+            default {
+                return out
+        }
+    }
+    return out
+}
+
+fn (p *parser) binom(op string, l *Expr, r *Expr, line int, col int) *Expr {
+    return &Expr{Kind: ExBinary, Name: op, Left: l, Right: r, Line: line, Col: col}
+}
+
+fn (p *parser) parseExpression() *Expr {
+    return p.parseOr()
+}
+
+fn (p *parser) parseOr() *Expr {
+    var* left = p.parseAnd()
+    while p.isKw("OR") {
+        var* op = p.next()
+        var* right = p.parseAnd()
+        left = p.binom("OR", left, right, op.Line, op.Col)
+    }
+    return left
+}
+
+fn (p *parser) parseAnd() *Expr {
+    var* left = p.parseNot()
+    while p.isKw("AND") {
+        var* op = p.next()
+        var* right = p.parseNot()
+        left = p.binom("AND", left, right, op.Line, op.Col)
+    }
+    return left
+}
+
+fn (p *parser) parseNot() *Expr {
+    if p.isKw("NOT") {
+        var* op = p.next()
+        var* operand = p.parseNot()
+        return &Expr{Kind: ExUnary, Name: "NOT", Left: operand, Line: op.Line, Col: op.Col}
+    }
+    return p.parseComparison()
+}
+
+fn (p *parser) parseComparison() *Expr {
+    var* left = p.parseAdditive()
+    while true {
+        var* optok = p.cur()
+        if p.acceptKw("IS") {
+            var* neg = p.acceptKw("NOT")
+            if p.acceptKw("NULL") {
+                left = &Expr{Kind: ExIsNull, Left: left, Neg: neg, Line: optok.Line, Col: optok.Col}
+                continue
+            }
+            var* val = p.parseUnary()
+            var* op = "="
+            if neg {
+                op = "!="
+            }
+            left = p.binom(op, left, val, optok.Line, optok.Col)
+            continue
+        }
+        var* neg = false
+        if p.isKw("NOT") && (p.tokIsKw(1, "IN") || p.tokIsKw(1, "LIKE") || p.tokIsKw(1, "BETWEEN")) {
+            p.next()
+            neg = true
+        }
+        if p.acceptKw("IN") {
+            p.expectPunct("(")
+            if p.isKw("SELECT") || p.isKw("WITH") {
+                var* sub = p.parseSelectWithCompound()
+                p.expectPunct(")")
+                left = &Expr{Kind: ExIn, Left: left, Sub: sub, Neg: neg, Line: optok.Line, Col: optok.Col}
+            } else {
+                var* args []*Expr = []
+                if !p.isPunct(")") {
+                    while true {
+                        args = append(args, p.parseExpression())
+                        if !p.acceptPunct(",") {
+                            break
+                        }
+                    }
+                }
+                p.expectPunct(")")
+                left = &Expr{Kind: ExIn, Left: left, Args: args, Neg: neg, Line: optok.Line, Col: optok.Col}
+            }
+            continue
+        }
+        if p.acceptKw("BETWEEN") {
+            var* lo = p.parseAdditive()
+            p.expectKw("AND")
+            var* hi = p.parseAdditive()
+            left = &Expr{Kind: ExBetween, Left: left, Right: lo, Extra: hi, Neg: neg, Line: optok.Line, Col: optok.Col}
+            continue
+        }
+        if p.acceptKw("LIKE") {
+            var* right = p.parseAdditive()
+            if p.acceptKw("ESCAPE") {
+                p.parseAdditive()
+            }
+            left = &Expr{Kind: ExLike, Left: left, Right: right, Neg: neg, Line: optok.Line, Col: optok.Col}
+            continue
+        }
+        if p.cur().Kind == TokPunct {
+            var* op = p.cur().Text
+            var* norm = ""
+            switch op {
+                case "=", "==" { norm = "=" }
+                case "!=", "<>" { norm = "!=" }
+                case "<", ">", "<=", ">=" { norm = op }
+            }
+            if norm != "" {
+                p.next()
+                var* right = p.parseAdditive()
+                left = p.binom(norm, left, right, optok.Line, optok.Col)
+                continue
+            }
+        }
+        return left
+    }
+    return left
+}
+
+fn (p *parser) parseAdditive() *Expr {
+    var* left = p.parseMultiplicative()
+    while true {
+        var* op = ""
+        if p.isPunct("+") {
+            op = "+"
+        } else if p.isPunct("-") {
+            op = "-"
+        } else if p.isPunct("||") {
+            op = "||"
+        } else {
+            return left
+        }
+        var* tok = p.next()
+        var* right = p.parseMultiplicative()
+        left = p.binom(op, left, right, tok.Line, tok.Col)
+    }
+    return left
+}
+
+fn (p *parser) parseMultiplicative() *Expr {
+    var* left = p.parseUnary()
+    while true {
+        var* op = ""
+        if p.isPunct("*") {
+            op = "*"
+        } else if p.isPunct("/") {
+            op = "/"
+        } else if p.isPunct("%") {
+            op = "%"
+        } else {
+            return left
+        }
+        var* tok = p.next()
+        var* right = p.parseUnary()
+        left = p.binom(op, left, right, tok.Line, tok.Col)
+    }
+    return left
+}
+
+fn (p *parser) parseUnary() *Expr {
+    if p.isPunct("-") || p.isPunct("+") || p.isPunct("~") {
+        var* tok = p.next()
+        var* operand = p.parseUnary()
+        return &Expr{Kind: ExUnary, Name: tok.Text, Left: operand, Line: tok.Line, Col: tok.Col}
+    }
+    return p.parsePrimary()
+}
+
+fn (p *parser) parsePostfix(e *Expr) *Expr {
+    while true {
+        if p.acceptPunct("::") {
+            var* typ = p.parseTypeName()
+            e = &Expr{Kind: ExCast, Left: e, Str: typ, Line: e.Line, Col: e.Col}
+            continue
+        }
+        if p.acceptKw("COLLATE") {
+            p.parseIdentName()
+            continue
+        }
+        return e
+    }
+    return e
+}
+
+fn (p *parser) parsePrimary() *Expr {
+    var* e = p.parseAtom()
+    return p.parsePostfix(e)
+}
+
+fn (p *parser) parseAtom() *Expr {
+    var* tok = p.cur()
+    switch tok.Kind {
+        case TokNumber {
+            p.next()
+            if tok.IsFloat {
+                return &Expr{Kind: ExFloat, Float: tok.Float, Line: tok.Line, Col: tok.Col}
+            }
+            return &Expr{Kind: ExInt, Int: tok.Int, Line: tok.Line, Col: tok.Col}
+        }
+        case TokString {
+            p.next()
+            return &Expr{Kind: ExString, Str: tok.Text, Line: tok.Line, Col: tok.Col}
+        }
+        case TokParam {
+            p.next()
+            return &Expr{Kind: ExParam, Name: tok.Text, Line: tok.Line, Col: tok.Col}
+        }
+        case TokPunct {
+            if tok.Text == "(" {
+                p.next()
+                if p.isKw("SELECT") || p.isKw("WITH") {
+                    var* sub = p.parseSelectWithCompound()
+                    p.expectPunct(")")
+                    return &Expr{Kind: ExSubquery, Sub: sub, Line: tok.Line, Col: tok.Col}
+                }
+                var* e = p.parseExpression()
+                p.expectPunct(")")
+                return e
+            }
+        }
+        case TokIdent {
+            var* up = ""
+            if !tok.Quoted {
+                up = upper(tok.Text)
+            }
+            switch up {
+                case "NULL" {
+                    p.next()
+                    return &Expr{Kind: ExNull, Line: tok.Line, Col: tok.Col}
+                }
+                case "TRUE" {
+                    p.next()
+                    return &Expr{Kind: ExBool, Bool: true, Line: tok.Line, Col: tok.Col}
+                }
+                case "FALSE" {
+                    p.next()
+                    return &Expr{Kind: ExBool, Bool: false, Line: tok.Line, Col: tok.Col}
+                }
+                case "CASE" {
+                    return p.parseCase()
+                }
+                case "EXISTS" {
+                    p.next()
+                    p.expectPunct("(")
+                    var* sub = p.parseSelectWithCompound()
+                    p.expectPunct(")")
+                    return &Expr{Kind: ExExists, Sub: sub, Line: tok.Line, Col: tok.Col}
+                }
+                case "SELECT", "WITH" {
+                    var* sub = p.parseSelectWithCompound()
+                    return &Expr{Kind: ExSubquery, Sub: sub, Line: tok.Line, Col: tok.Col}
+                }
+            }
+            if p.tokIsPunct(1, "(") {
+                return p.parseCall()
+            }
+            p.next()
+            if p.acceptPunct(".") {
+                if p.acceptPunct("*") {
+                    return &Expr{Kind: ExStar, Table: tok.Text, Line: tok.Line, Col: tok.Col}
+                }
+                var* col = p.parseIdentName()
+                return &Expr{Kind: ExColumn, Table: tok.Text, Name: col, Line: tok.Line, Col: tok.Col}
+            }
+            return &Expr{Kind: ExColumn, Name: tok.Text, Line: tok.Line, Col: tok.Col}
+        }
+    }
+    p.failHere("expected expression")
+    if !p.atEOF() {
+        p.next()
+    }
+    return &Expr{Kind: ExNull, Line: tok.Line, Col: tok.Col}
+}
+
+fn (p *parser) parseCall() *Expr {
+    var* nameTok = p.next()
+    var* up = upper(nameTok.Text)
+    if up == "CAST" {
+        p.expectPunct("(")
+        var* inner = p.parseExpression()
+        p.expectKw("AS")
+        var* typ = p.parseTypeName()
+        p.expectPunct(")")
+        return &Expr{Kind: ExCast, Left: inner, Str: typ, Line: nameTok.Line, Col: nameTok.Col}
+    }
+    p.expectPunct("(")
+    var* distinct = p.acceptKw("DISTINCT")
+    var* args []*Expr = []
+    if p.acceptPunct("*") {
+        args = append(args, &Expr{Kind: ExStar, Line: nameTok.Line, Col: nameTok.Col})
+        p.expectPunct(")")
+    } else if !p.isPunct(")") {
+        while true {
+            args = append(args, p.parseExpression())
+            if !p.acceptPunct(",") {
+                break
+            }
+            p.acceptKw("ALL")
+        }
+        p.expectPunct(")")
+    } else {
+        p.next()
+    }
+    if p.acceptKw("OVER") {
+        if p.isPunct("(") {
+            p.skipBalancedParens()
+        } else if p.cur().Kind == TokIdent {
+            p.next()
+        }
+    }
+    return &Expr{Kind: ExCall, Name: nameTok.Text, Args: args, Distinct: distinct, Line: nameTok.Line, Col: nameTok.Col}
+}
+
+fn (p *parser) parseCase() *Expr {
+    var* tok = p.next()
+    var* operand *Expr = nil
+    if !p.isKw("WHEN") {
+        operand = p.parseExpression()
+    }
+    var* whens []*Expr = []
+    var* thens []*Expr = []
+    while p.acceptKw("WHEN") {
+        var* cond = p.parseExpression()
+        p.expectKw("THEN")
+        var* val = p.parseExpression()
+        whens = append(whens, cond)
+        thens = append(thens, val)
+    }
+    var* els *Expr = nil
+    if p.acceptKw("ELSE") {
+        els = p.parseExpression()
+    }
+    p.expectKw("END")
+    return &Expr{Kind: ExCase, Left: operand, Whens: whens, Thens: thens, Els: els, Line: tok.Line, Col: tok.Col}
+}

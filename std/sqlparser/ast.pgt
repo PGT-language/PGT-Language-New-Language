@@ -126,6 +126,8 @@ struct Stmt {
     InsCols []string
     Values [][]*Expr
     Select *Stmt
+    Op string
+    Right *Stmt
     Sets []Assign
     Defs []ColumnDef
     Names []string
