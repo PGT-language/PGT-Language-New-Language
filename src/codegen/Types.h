@@ -96,6 +96,7 @@ namespace pgt
     {
         std::string name;
         TyP type;
+        std::string tag;
     };
 
     struct StructInfo

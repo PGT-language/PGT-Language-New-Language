@@ -39,6 +39,8 @@ namespace pgt
             return "'c'";
         case Tok::KwHtml:
             return "'html'";
+        case Tok::KwLink:
+            return "'#link'";
         case Tok::KwReturn:
             return "'return'";
         case Tok::KwUse:
@@ -199,6 +201,8 @@ namespace pgt
             return "KwC";
         case Tok::KwHtml:
             return "KwHtml";
+        case Tok::KwLink:
+            return "KwLink";
         case Tok::KwReturn:
             return "KwReturn";
         case Tok::KwUse:
@@ -892,9 +896,12 @@ namespace pgt
                 std::string word;
                 while (std::isalpha(static_cast<unsigned char>(peek())))
                     word += advance();
-                if (word != "use")
+                if (word == "link")
+                    out.push_back(make(Tok::KwLink, "#link", line, col));
+                else if (word == "use")
+                    out.push_back(make(Tok::KwUse, "#use", line, col));
+                else
                     throw CompileError("unknown directive '#" + word + "'", line, col);
-                out.push_back(make(Tok::KwUse, "#use", line, col));
             }
             else
             {

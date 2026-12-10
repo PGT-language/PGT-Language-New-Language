@@ -179,7 +179,7 @@ namespace pgt
         ifaceTy_ =
             llvm::StructType::create(ctx_, {builder_.getPtrTy(), builder_.getPtrTy()}, "pgt.iface");
         fieldDescTy_ = llvm::StructType::create(
-            ctx_, {builder_.getPtrTy(), builder_.getPtrTy(), builder_.getInt64Ty()}, "pgt.fielddesc");
+            ctx_, {builder_.getPtrTy(), builder_.getPtrTy(), builder_.getInt64Ty(), builder_.getPtrTy()}, "pgt.fielddesc");
         descTy_ = llvm::StructType::create(
             ctx_,
             {builder_.getInt32Ty(), builder_.getInt32Ty(), builder_.getPtrTy(), builder_.getPtrTy(),
@@ -593,7 +593,7 @@ namespace pgt
                         fail("duplicate field '" + f.name + "' in struct '" + d.name + "'", f.line,
                              f.col);
                     TyP t = resolveType(f.type);
-                    st->fields.push_back({f.name, t});
+                    st->fields.push_back({f.name, t, f.tag});
                     body.push_back(llvmType(t));
                 }
                 st->llvm->setBody(body);

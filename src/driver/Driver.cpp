@@ -18,6 +18,7 @@
 #include <fstream>
 #include <sstream>
 #include <iostream>
+#include <set>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -305,7 +306,14 @@ namespace pgt
             std::string cmd = "cc";
             for (const std::string &o : objects)
                 cmd += " " + shellQuote(o);
-            cmd += " " + shellQuote(runtime->string()) + " -lm -o " + shellQuote(output);
+            cmd += " " + shellQuote(runtime->string());
+            std::set<std::string> linked;
+            for (const auto &pkg : workspace.packages)
+                for (const Program &prog : pkg->programs)
+                    for (const Link &l : prog.links)
+                        if (linked.insert(l.lib).second)
+                            cmd += " " + shellQuote("-l" + l.lib);
+            cmd += " -lm -o " + shellQuote(output);
             int rc = std::system(cmd.c_str());
             removeAll(ctemps);
             if (!objPath.empty())

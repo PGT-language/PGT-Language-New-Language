@@ -1665,7 +1665,7 @@ namespace pgt
                 items.push_back(llvm::ConstantStruct::get(
                     fieldDescTy_,
                     {builder_.CreateGlobalString(f.name, ".fname", 0, module_.get()), typeDesc(f.type),
-                     offset}));
+                     offset, builder_.CreateGlobalString(f.tag, ".ftag", 0, module_.get())}));
             }
             nfields = items.size();
             if (!items.empty())

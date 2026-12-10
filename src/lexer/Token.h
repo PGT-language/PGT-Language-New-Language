@@ -82,6 +82,7 @@ namespace pgt
         KwDefer,
         KwC,
         KwHtml,
+        KwLink,
     };
 
     struct Token

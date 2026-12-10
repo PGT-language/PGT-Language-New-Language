@@ -145,6 +145,17 @@ namespace pgt
             case Tok::KwStruct:
                 prog.structs.push_back(parseStruct());
                 continue;
+            case Tok::KwLink:
+            {
+                advance();
+                const Token &lib = expect(Tok::String, "after '#link'");
+                if (lib.text.empty() || lib.text.find_first_not_of(
+                                            "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.+-") !=
+                                            std::string::npos || lib.text[0] == '-')
+                    throw CompileError("invalid library name \"" + lib.text + "\" in '#link'", lib.line, lib.col);
+                prog.links.push_back({lib.text, lib.line, lib.col});
+                continue;
+            }
             case Tok::KwInterface:
                 prog.interfaces.push_back(parseInterface());
                 continue;
@@ -440,9 +451,13 @@ namespace pgt
                 group.push_back(std::move(f));
             } while (accept(Tok::Comma));
             TypeExpr type = parseType("as the field type");
+            std::string tag;
+            if (check(Tok::String) && !atLineStart())
+                tag = advance().text;
             for (Field &f : group)
             {
                 f.type = type;
+                f.tag = tag;
                 decl.fields.push_back(std::move(f));
             }
             accept(Tok::Semi);

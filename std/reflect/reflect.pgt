@@ -33,7 +33,7 @@ struct Type {
     Fields *byte
 }
 
-const fieldStride int64 = 24
+const fieldStride int64 = 32
 
 fn TypeOf(a any) *Type {
     return pgt_i_desc_type(a)
@@ -130,6 +130,60 @@ fn FieldName(a any, i int) string {
         panic("reflect.FieldName: field index out of range")
     }
     return unsafe.LoadString(fieldEntry(t, i))
+}
+
+fn FieldTag(a any, i int) string {
+    if Kind(a) != KindStruct {
+        badKind("FieldTag", a)
+    }
+    var* t = pgt_i_desc_type(a)
+    if i < 0 || i >= t.NumField {
+        panic("reflect.FieldTag: field index out of range")
+    }
+    return unsafe.LoadString(unsafe.Add(fieldEntry(t, i), 24))
+}
+
+fn TagLookup(tag string, key string) (string, bool) {
+    var* i = 0
+    var* n = len(tag)
+    for i < n {
+        for i < n && (tag[i] == ' ' || tag[i] == '\t') {
+            i++
+        }
+        var* start = i
+        for i < n && tag[i] != ':' && tag[i] != ' ' && tag[i] != '"' {
+            i++
+        }
+        if i + 1 >= n || tag[i] != ':' || tag[i + 1] != '"' {
+            return "", false
+        }
+        var* name = tag[start:i]
+        i += 2
+        var* value = ""
+        for i < n && tag[i] != '"' {
+            if tag[i] == '\\' && i + 1 < n {
+                i++
+            }
+            value += string(tag[i])
+            i++
+        }
+        if i >= n {
+            return "", false
+        }
+        i++
+        if name == key {
+            return value, true
+        }
+    }
+    return "", false
+}
+
+fn TagGet(tag string, key string) string {
+    var* v, ok = TagLookup(tag, key)
+    if !ok {
+        return ""
+    }
+    return v
 }
 
 fn Wrap(t *Type, src *byte) any {

@@ -452,6 +452,7 @@ namespace pgt
     {
         std::string name;
         TypeExpr type;
+        std::string tag;
         int line = 0, col = 0;
     };
 
@@ -483,6 +484,12 @@ namespace pgt
         int line = 0, col = 0;
     };
 
+    struct Link
+    {
+        std::string lib;
+        int line = 0, col = 0;
+    };
+
     struct TopBlock
     {
         bool isC = false;
@@ -493,6 +500,7 @@ namespace pgt
     struct Program
     {
         std::vector<TopBlock> blocks;
+        std::vector<Link> links;
         std::string file;
         std::string package;
         std::vector<Import> imports;
