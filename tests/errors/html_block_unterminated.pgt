@@ -1,0 +1,10 @@
+// error: error: unterminated html block
+package main
+#use (
+    "html"
+    "fmt"
+)
+fn main() {
+    var* x = 1
+    fmt.Println(x, html {
+        <p>

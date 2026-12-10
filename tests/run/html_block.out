@@ -1,0 +1,23 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <title>A &amp; B</title>
+    <style>
+        body { color: red; }
+    </style>
+</head>
+<body>
+    <ul>
+        <li class="admin">1. &lt;ANN&gt;</li>
+        <li class="user">2. BOB</li>
+    </ul>
+    <p>few: 2</p>
+012    <b>raw</b>  x
+{{ not parsed }}</body>
+</html>
+<i>x&lt;b&gt;x&lt;/b&gt;</i>
+<i><b>x</b></i>
+Ann Lee-a&#39;b&quot;c-2.5-q-true
+X+y abc... a/b
+<b>0</b>
+<b>1</b>

@@ -1,0 +1,14 @@
+// error: 10:9: error: unknown tag 'bogus' in html block
+package main
+#use (
+    "html"
+    "fmt"
+)
+fn main() {
+    var* x = 1
+    fmt.Println(x, html {
+        {% bogus %}
+    })
+}
+
+return 0

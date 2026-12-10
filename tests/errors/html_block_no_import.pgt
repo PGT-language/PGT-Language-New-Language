@@ -1,0 +1,11 @@
+// error: error: html block needs #use "pgt/std/html"
+package main
+#use "fmt"
+fn main() {
+    var* x = 1
+    fmt.Println(x, html {
+        html { <p>hi</p> }
+    })
+}
+
+return 0
