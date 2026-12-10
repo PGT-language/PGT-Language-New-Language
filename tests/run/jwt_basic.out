@@ -1,9 +1,0 @@
-eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiIxMjM0NTY3ODkwIiwibmFtZSI6IkpvaG4gRG9lIiwiaWF0IjoxNTE2MjM5MDIyfQ.SflKxwRJSMeKKF2QT4fwpMeJf36POk6yJV_adQssw5c []
-[] John Doe 1516239022
-jwt: signature is invalid
-[] 7 admin
-jwt: token is expired
-[] misha 32 3600
-jwt: unexpected signing algorithm | jwt: token is malformed | jwt: signature is invalid
-{"alg":"HS256","typ":"JWT"} John Doe 
-jwt: secret is empty true
