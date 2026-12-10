@@ -76,6 +76,7 @@ const (
     Question
     KwDefer
     KwC
+    KwHtml
 )
 
 struct Token {
@@ -163,6 +164,7 @@ fn Name(kind int) string {
         case Question { return "'?'" }
         case KwDefer { return "'defer'" }
         case KwC { return "'c'" }
+        case KwHtml { return "'html'" }
     }
     return "?"
 }
@@ -244,6 +246,7 @@ fn KindName(kind int) string {
         case Question { return "Question" }
         case KwDefer { return "KwDefer" }
         case KwC { return "KwC" }
+        case KwHtml { return "KwHtml" }
     }
     return "?"
 }

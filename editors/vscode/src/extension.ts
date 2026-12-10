@@ -1,6 +1,7 @@
 import * as vscode from 'vscode';
 import { spawnSync } from 'child_process';
 import { LanguageClient, LanguageClientOptions, ServerOptions } from 'vscode-languageclient/node';
+import { registerHtml } from './html';
 
 let client: LanguageClient | undefined;
 
@@ -77,6 +78,7 @@ async function restart(): Promise<void> {
 }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
+  registerHtml(context);
   context.subscriptions.push(
     vscode.commands.registerCommand('pgt.restartServer', restart),
     vscode.workspace.onDidChangeConfiguration((e) => {

@@ -16,7 +16,9 @@
   "categories": [
     "Programming Languages"
   ],
-  "activationEvents": [],
+  "activationEvents": [
+    "onLanguage:pgt"
+  ],
   "main": "./dist/extension.js",
   "contributes": {
     "languages": [
@@ -49,7 +51,10 @@
         "path": "./syntaxes/pgt.tmLanguage.json",
         "embeddedLanguages": {
           "meta.embedded.block.c.pgt": "c",
-          "meta.embedded.block.assembly.pgt": "asm"
+          "meta.embedded.block.assembly.pgt": "asm",
+          "meta.embedded.block.html.pgt": "html",
+          "source.css": "css",
+          "source.js": "javascript"
         }
       },
       {

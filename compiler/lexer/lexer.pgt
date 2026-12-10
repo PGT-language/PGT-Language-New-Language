@@ -272,7 +272,11 @@ fn (l *Lexer) lexOperator() token.Token {
 }
 
 fn Tokenize(src string) ([]token.Token, Error) {
-    var* l = Lexer{src: src, pos: 0, line: 1, col: 1}
+    return tokenizeAt(src, 1, 1)
+}
+
+fn tokenizeAt(src string, line int, col int) ([]token.Token, Error) {
+    var* l = Lexer{src: src, pos: 0, line: line, col: col}
     var* out = make([]token.Token, 0, len(src) / 4 + 4)
     while true {
         l.skipTrivia()
@@ -292,7 +296,11 @@ fn Tokenize(src string) ([]token.Token, Error) {
         if isDigit(c) {
             out = append(out, l.lexNumber())
         } else if isAlpha(c) || c == '_' {
-            out = append(out, l.lexWord())
+            if l.atHtmlBlock(out) {
+                out = l.lexHtml(out, l.line, l.col)
+            } else {
+                out = append(out, l.lexWord())
+            }
         } else if c == '\'' {
             out = append(out, l.lexChar())
         } else if c == '"' {

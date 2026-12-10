@@ -3,6 +3,9 @@
   "name": "PGT",
   "patterns": [
     {
+      "include": "#html-block"
+    },
+    {
       "include": "#asm-block"
     },
     {
@@ -315,6 +318,192 @@
       "begin": "`",
       "end": "`",
       "name": "string.quoted.raw.pgt"
+    },
+    "html-block": {
+      "begin": "(?<![.\\w])(html)\\s*(\\{)",
+      "beginCaptures": {
+        "1": {
+          "name": "keyword.control.pgt"
+        },
+        "2": {
+          "name": "punctuation.section.embedded.begin.pgt"
+        }
+      },
+      "end": "\\}",
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.pgt"
+        }
+      },
+      "name": "meta.embedded.block.html.pgt",
+      "patterns": [
+        {
+          "include": "#jinja-comment"
+        },
+        {
+          "include": "#jinja-statement"
+        },
+        {
+          "include": "#jinja-expression"
+        },
+        {
+          "include": "#html-braces"
+        },
+        {
+          "include": "text.html.basic"
+        }
+      ]
+    },
+    "html-braces": {
+      "begin": "\\{",
+      "end": "\\}",
+      "patterns": [
+        {
+          "include": "#jinja-comment"
+        },
+        {
+          "include": "#jinja-statement"
+        },
+        {
+          "include": "#jinja-expression"
+        },
+        {
+          "include": "#html-braces"
+        },
+        {
+          "include": "text.html.basic"
+        }
+      ]
+    },
+    "jinja-comment": {
+      "begin": "\\{#",
+      "end": "#\\}",
+      "name": "comment.block.jinja.pgt"
+    },
+    "jinja-expression": {
+      "begin": "\\{\\{-?",
+      "end": "-?\\}\\}",
+      "beginCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.begin.jinja.pgt"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.jinja.pgt"
+        }
+      },
+      "name": "meta.template.expression.jinja.pgt",
+      "patterns": [
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#raw-strings"
+        },
+        {
+          "include": "#chars"
+        },
+        {
+          "match": "\\b(and|or|not|in)\\b",
+          "name": "keyword.operator.word.jinja.pgt"
+        },
+        {
+          "match": "(\\|)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.filter.jinja.pgt"
+            },
+            "2": {
+              "name": "support.function.filter.jinja.pgt"
+            }
+          }
+        },
+        {
+          "include": "#html-block"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#constants"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#calls"
+        },
+        {
+          "include": "#operators"
+        }
+      ]
+    },
+    "jinja-statement": {
+      "begin": "(\\{%-?)\\s*(if|elif|else|endif|for|endfor|set|raw|endraw)?\\b",
+      "end": "-?%\\}",
+      "beginCaptures": {
+        "1": {
+          "name": "punctuation.section.embedded.begin.jinja.pgt"
+        },
+        "2": {
+          "name": "keyword.control.jinja.pgt"
+        }
+      },
+      "endCaptures": {
+        "0": {
+          "name": "punctuation.section.embedded.end.jinja.pgt"
+        }
+      },
+      "name": "meta.template.statement.jinja.pgt",
+      "patterns": [
+        {
+          "match": "\\brange\\b",
+          "name": "support.function.jinja.pgt"
+        },
+        {
+          "include": "#strings"
+        },
+        {
+          "include": "#raw-strings"
+        },
+        {
+          "include": "#chars"
+        },
+        {
+          "match": "\\b(and|or|not|in)\\b",
+          "name": "keyword.operator.word.jinja.pgt"
+        },
+        {
+          "match": "(\\|)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "keyword.operator.filter.jinja.pgt"
+            },
+            "2": {
+              "name": "support.function.filter.jinja.pgt"
+            }
+          }
+        },
+        {
+          "include": "#html-block"
+        },
+        {
+          "include": "#keywords"
+        },
+        {
+          "include": "#constants"
+        },
+        {
+          "include": "#numbers"
+        },
+        {
+          "include": "#calls"
+        },
+        {
+          "include": "#operators"
+        }
+      ]
     }
   }
 }
