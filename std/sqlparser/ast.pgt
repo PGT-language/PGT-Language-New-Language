@@ -1,0 +1,159 @@
+package sqlparser
+
+const (
+    ExNull = iota
+    ExInt
+    ExFloat
+    ExString
+    ExBool
+    ExColumn
+    ExStar
+    ExParam
+    ExUnary
+    ExBinary
+    ExCall
+    ExIn
+    ExBetween
+    ExIsNull
+    ExLike
+    ExCase
+    ExCast
+    ExExists
+    ExSubquery
+)
+
+struct Expr {
+    Kind int
+    Name string
+    Table string
+    Str string
+    Int int64
+    Float float
+    Bool bool
+    Neg bool
+    Distinct bool
+    Left *Expr
+    Right *Expr
+    Extra *Expr
+    Args []*Expr
+    Whens []*Expr
+    Thens []*Expr
+    Els *Expr
+    Sub *Stmt
+    Line int
+    Col int
+}
+
+const (
+    StSelect = iota
+    StInsert
+    StUpdate
+    StDelete
+    StCreateTable
+    StDropTable
+    StCreateIndex
+    StDropIndex
+)
+
+const (
+    JoinInner = iota
+    JoinLeft
+    JoinRight
+    JoinFull
+    JoinCross
+)
+
+struct SelectItem {
+    Expr *Expr
+    Alias string
+}
+
+struct TableRef {
+    Name string
+    Alias string
+    Sub *Stmt
+    Line int
+    Col int
+}
+
+struct Join {
+    Kind int
+    Table TableRef
+    On *Expr
+    Using []string
+}
+
+struct OrderItem {
+    Expr *Expr
+    Desc bool
+    HasNulls bool
+    NullsFirst bool
+}
+
+struct Assign {
+    Col string
+    Expr *Expr
+}
+
+struct ColumnDef {
+    Name string
+    Type string
+    NotNull bool
+    PrimaryKey bool
+    Unique bool
+    AutoInc bool
+    HasDefault bool
+    Default *Expr
+    Check *Expr
+}
+
+struct Stmt {
+    Kind int
+    Table string
+    Alias string
+    IfNotExists bool
+    IfExists bool
+    Distinct bool
+    Items []SelectItem
+    From *TableRef
+    Joins []Join
+    Where *Expr
+    GroupBy []*Expr
+    Having *Expr
+    OrderBy []OrderItem
+    Limit *Expr
+    Offset *Expr
+    InsCols []string
+    Values [][]*Expr
+    Select *Stmt
+    Sets []Assign
+    Defs []ColumnDef
+    Names []string
+    Line int
+    Col int
+}
+
+fn StmtKindName(k int) string {
+    switch k {
+        case StSelect { return "SELECT" }
+        case StInsert { return "INSERT" }
+        case StUpdate { return "UPDATE" }
+        case StDelete { return "DELETE" }
+        case StCreateTable { return "CREATE TABLE" }
+        case StDropTable { return "DROP TABLE" }
+        case StCreateIndex { return "CREATE INDEX" }
+        case StDropIndex { return "DROP INDEX" }
+    }
+    return "statement"
+}
+
+fn JoinKindName(k int) string {
+    switch k {
+        case JoinInner { return "JOIN" }
+        case JoinLeft { return "LEFT JOIN" }
+        case JoinRight { return "RIGHT JOIN" }
+        case JoinFull { return "FULL JOIN" }
+        case JoinCross { return "CROSS JOIN" }
+    }
+    return "JOIN"
+}
