@@ -658,14 +658,11 @@ fn (p *parser) parseDrop() *Stmt {
         var* st = &Stmt{Kind: StDropIndex, Line: tok.Line, Col: tok.Col}
         st.IfExists = p.parseIfExists()
         st.Names = append(st.Names, p.parseQualifiedName())
-        st.acceptKwRestrict()
+        p.acceptDropSuffix()
         return st
     }
     p.failHere("expected TABLE or INDEX after DROP")
     return &Stmt{Kind: StDropTable, Line: tok.Line, Col: tok.Col}
-}
-
-fn (st *Stmt) acceptKwRestrict() {
 }
 
 fn (p *parser) acceptDropSuffix() {
