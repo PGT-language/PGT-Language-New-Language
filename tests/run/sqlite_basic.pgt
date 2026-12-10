@@ -93,7 +93,7 @@ fn exercise(db *sql.DB) {
     var* bl bool
     err = db.QueryRow("SELECT id, n, s, f, flag, b FROM t WHERE id = ?", 1).Scan(&idv, &nv, &text, &fl, &bl, &anyv)
     check("queryrow", err)
-    say("queryrow:", idv, nv, text, fl, bl, len(anyv.([]byte)))
+    say("queryrow:", idv, nv, text, fl, bl, anyv.([]byte))
     err = db.QueryRow("SELECT n, f, flag FROM t WHERE id = 2").Scan(&text, &ptxt, &bl)
     check("conv", err)
     say("conv:", text, ptxt, bl)

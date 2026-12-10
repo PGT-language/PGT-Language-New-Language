@@ -1,0 +1,40 @@
+driver: sqlite
+create: 0 0
+insert1: 1 1
+insert2: 2 1
+update: 2
+columns: [id n f s b flag note]
+row: 1 42 2.5 héllo, мир 4 true <nil>
+scan error: sql: Scan error on column index 1, name "n": value 5000000000 overflows int
+scan error: sql: Scan error on column index 1, name "n": value 9000000000 overflows int
+int64:1 int64:42 float:2.5 string:héllo, мир bytes:4 nil 
+int64:2 int64:5000000000 float:1 string:7 string:text string:x 
+queryrow: 1 42 héllo, мир 2.5 true [0 1 2 255]
+conv: 5000000000 1 true
+norows: true sql: no rows in result set
+wide: 5000000000 
+wide u: 5000000000 
+mismatch: sql: Scan error on column index 0, name "s": converting string "héllo, мир" to an unsigned integer is not possible
+count: sql: expected 2 destination arguments in Scan, not 1
+badtype: true
+argcount: sqlite: expected 1 arguments, got 2
+badarg: sql: unsupported type []int in argument 0
+prepared last: 6
+stmt query: p0 
+stmt query: p1 
+stmt query: p2 
+stmt none: sql: no rows in result set
+closed stmt: sql: statement is closed
+in tx: 0
+after rollback: 6
+tx again: sql: transaction has already been committed or rolled back
+after commit: 1
+syntax: sqlite: near "SELEKT": syntax error
+missing: sqlite: no such table: missing
+script sum: 3
+fk: sqlite: FOREIGN KEY constraint failed
+nulls: 0 true 0 true 
+closed db: sql: database is closed
+file: persist 
+removed: true
+true
