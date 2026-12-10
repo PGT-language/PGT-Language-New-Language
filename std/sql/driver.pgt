@@ -1,0 +1,40 @@
+package sql
+
+const ErrNoRows = "sql: no rows in result set"
+const errDBClosed = "sql: database is closed"
+const errRowsClosed = "sql: Rows are closed"
+const errStmtClosed = "sql: statement is closed"
+const errTxDone = "sql: transaction has already been committed or rolled back"
+const errTxBusy = "sql: transaction already in progress"
+const errNoConnector = "sql: nil connector"
+
+struct Result {
+    LastInsertId int64
+    RowsAffected int64
+}
+
+interface Connector {
+    Connect() (DriverConn, string)
+    DriverName() string
+}
+
+interface DriverConn {
+    Prepare(query string) (DriverStmt, string)
+    Begin() string
+    Commit() string
+    Rollback() string
+    Close() string
+}
+
+interface DriverStmt {
+    Exec(args []any) (Result, string)
+    Query(args []any) (DriverRows, string)
+    Close() string
+}
+
+interface DriverRows {
+    Columns() []string
+    Next() (bool, string)
+    Values() []any
+    Close() string
+}

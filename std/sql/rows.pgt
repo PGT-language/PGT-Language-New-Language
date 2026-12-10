@@ -1,0 +1,124 @@
+package sql
+
+struct Rows {
+    dr DriverRows
+    owned DriverStmt
+    cols []string
+    err string
+    closed bool
+    hasRow bool
+}
+
+struct Row {
+    rows *Rows
+    err string
+}
+
+fn newRows(dr DriverRows, owned DriverStmt) *Rows {
+    return &Rows{dr: dr, owned: owned, cols: dr.Columns(), err: "", closed: false, hasRow: false}
+}
+
+fn (rows *Rows) Columns() []string {
+    var* out []string = []
+    for c in rows.cols {
+        out = append(out, c)
+    }
+    return out
+}
+
+fn (rows *Rows) Next() bool {
+    if rows.closed {
+        return false
+    }
+    var* ok, err = rows.dr.Next()
+    if err != "" {
+        rows.err = err
+        rows.Close()
+        return false
+    }
+    if !ok {
+        rows.Close()
+        return false
+    }
+    rows.hasRow = true
+    return true
+}
+
+fn (rows *Rows) Values() []any {
+    if rows.closed || !rows.hasRow {
+        var* none []any = []
+        return none
+    }
+    var* raw = rows.dr.Values()
+    var* out []any = []
+    for v in raw {
+        switch b = v.(type) {
+            case []byte { out = append(out, copyBytes(b)) }
+            default { out = append(out, v) }
+        }
+    }
+    return out
+}
+
+fn (rows *Rows) Scan(dest ...any) string {
+    if rows.closed {
+        return errRowsClosed
+    }
+    if !rows.hasRow {
+        return "sql: Scan called without calling Next"
+    }
+    var* vals = rows.dr.Values()
+    if len(dest) != len(vals) {
+        return "sql: expected " + len(vals) + " destination arguments in Scan, not " + len(dest)
+    }
+    for i in 0..len(vals) {
+        var* err = convertAssign(dest[i], vals[i])
+        if err != "" {
+            return "sql: Scan error on column index " + i + ", name \"" + rows.cols[i] + "\": " + err
+        }
+    }
+    return ""
+}
+
+fn (rows *Rows) Err() string {
+    return rows.err
+}
+
+fn (rows *Rows) Close() {
+    if rows.closed {
+        return
+    }
+    rows.closed = true
+    rows.hasRow = false
+    var* err = rows.dr.Close()
+    if rows.err == "" {
+        rows.err = err
+    }
+    if rows.owned != nil {
+        var* serr = rows.owned.Close()
+        if rows.err == "" {
+            rows.err = serr
+        }
+    }
+}
+
+fn (r *Row) Scan(dest ...any) string {
+    if r.err != "" {
+        return r.err
+    }
+    var* rows = r.rows
+    if !rows.Next() {
+        var* err = rows.Err()
+        rows.Close()
+        if err != "" {
+            return err
+        }
+        return ErrNoRows
+    }
+    var* serr = rows.Scan(dest...)
+    rows.Close()
+    if serr != "" {
+        return serr
+    }
+    return rows.Err()
+}

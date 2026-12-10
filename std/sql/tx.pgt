@@ -1,0 +1,52 @@
+package sql
+
+struct Tx {
+    db *DB
+    done bool
+}
+
+fn (tx *Tx) Exec(query string, args ...any) (Result, string) {
+    if tx.done {
+        return Result{}, errTxDone
+    }
+    return execOn(tx.db.conn, query, args)
+}
+
+fn (tx *Tx) Query(query string, args ...any) (*Rows, string) {
+    if tx.done {
+        return nil, errTxDone
+    }
+    return queryOn(tx.db.conn, query, args)
+}
+
+fn (tx *Tx) QueryRow(query string, args ...any) *Row {
+    if tx.done {
+        return &Row{err: errTxDone}
+    }
+    return queryRowOn(tx.db.conn, query, args)
+}
+
+fn (tx *Tx) Prepare(query string) (*Stmt, string) {
+    if tx.done {
+        return nil, errTxDone
+    }
+    return prepareOn(tx.db.conn, query)
+}
+
+fn (tx *Tx) Commit() string {
+    if tx.done {
+        return errTxDone
+    }
+    tx.done = true
+    tx.db.inTx = false
+    return tx.db.conn.Commit()
+}
+
+fn (tx *Tx) Rollback() string {
+    if tx.done {
+        return errTxDone
+    }
+    tx.done = true
+    tx.db.inTx = false
+    return tx.db.conn.Rollback()
+}

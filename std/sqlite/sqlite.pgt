@@ -1,0 +1,102 @@
+package sqlite
+
+#use (
+    "sql"
+    "c"
+)
+
+#link "sqlite3"
+
+c {
+    #include <sqlite3.h>
+
+    int32_t pgt_sqlite_bind_text(void *st, int32_t i, const char *s) {
+        return sqlite3_bind_text((sqlite3_stmt *)st, i, s, -1, SQLITE_TRANSIENT);
+    }
+
+    int32_t pgt_sqlite_bind_blob(void *st, int32_t i, const void *p, int32_t n) {
+        if (n <= 0) {
+            return sqlite3_bind_zeroblob((sqlite3_stmt *)st, i, 0);
+        }
+        return sqlite3_bind_blob((sqlite3_stmt *)st, i, p, n, SQLITE_TRANSIENT);
+    }
+}
+
+extern fn pgt_sqlite_bind_text(st *byte, i int, s string) int
+extern fn pgt_sqlite_bind_blob(st *byte, i int, p *byte, n int) int
+
+extern fn sqlite3_open_v2(path string, out *byte, flags int, vfs *byte) int
+extern fn sqlite3_close_v2(db *byte) int
+extern fn sqlite3_busy_timeout(db *byte, ms int) int
+extern fn sqlite3_exec(db *byte, query string, cb *byte, arg *byte, errmsg *byte) int
+extern fn sqlite3_prepare_v2(db *byte, query string, n int, out *byte, tail *byte) int
+extern fn sqlite3_step(st *byte) int
+extern fn sqlite3_reset(st *byte) int
+extern fn sqlite3_clear_bindings(st *byte) int
+extern fn sqlite3_finalize(st *byte) int
+extern fn sqlite3_bind_null(st *byte, i int) int
+extern fn sqlite3_bind_int64(st *byte, i int, v int64) int
+extern fn sqlite3_bind_double(st *byte, i int, v float) int
+extern fn sqlite3_bind_parameter_count(st *byte) int
+extern fn sqlite3_column_count(st *byte) int
+extern fn sqlite3_column_name(st *byte, i int) *byte
+extern fn sqlite3_column_type(st *byte, i int) int
+extern fn sqlite3_column_int64(st *byte, i int) int64
+extern fn sqlite3_column_double(st *byte, i int) float
+extern fn sqlite3_column_text(st *byte, i int) *byte
+extern fn sqlite3_column_blob(st *byte, i int) *byte
+extern fn sqlite3_column_bytes(st *byte, i int) int
+extern fn sqlite3_errmsg(db *byte) *byte
+extern fn sqlite3_changes64(db *byte) int64
+extern fn sqlite3_last_insert_rowid(db *byte) int64
+extern fn sqlite3_libversion() *byte
+
+const openReadWrite = 2
+const openCreate = 4
+const openURI = 64
+const resultRow = 100
+const resultDone = 101
+const typeInteger = 1
+const typeFloat = 2
+const typeText = 3
+const typeBlob = 4
+const busyTimeoutMs = 5000
+
+struct connector {
+    dsn string
+}
+
+fn Open(dsn string) sql.Connector {
+    return &connector{dsn: dsn}
+}
+
+fn Version() string {
+    return c.GoString(sqlite3_libversion())
+}
+
+fn (cn *connector) DriverName() string {
+    return "sqlite"
+}
+
+fn (cn *connector) Connect() (sql.DriverConn, string) {
+    var* out = c.Calloc(1, 8)
+    var* rc = sqlite3_open_v2(cn.dsn, out, openReadWrite | openCreate | openURI, nil)
+    var* db = c.LoadPtr(out)
+    c.Free(out)
+    if rc != 0 {
+        var* msg = "sqlite: cannot open " + cn.dsn
+        if db != nil {
+            msg = "sqlite: " + c.GoString(sqlite3_errmsg(db))
+            sqlite3_close_v2(db)
+        }
+        return nil, msg
+    }
+    sqlite3_busy_timeout(db, busyTimeoutMs)
+    var* cx = &conn{db: db}
+    var* err = cx.run("PRAGMA foreign_keys = ON")
+    if err != "" {
+        cx.Close()
+        return nil, err
+    }
+    return cx, ""
+}

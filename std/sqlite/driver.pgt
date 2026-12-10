@@ -1,0 +1,270 @@
+package sqlite
+
+#use (
+    "unsafe"
+    "sql"
+    "c"
+)
+
+struct conn {
+    db *byte
+}
+
+struct stmt {
+    cn *conn
+    st *byte
+    rest string
+}
+
+struct rows {
+    s *stmt
+    cols []string
+    started bool
+    done bool
+}
+
+fn lastError(db *byte) string {
+    return "sqlite: " + c.GoString(sqlite3_errmsg(db))
+}
+
+fn (cn *conn) run(query string) string {
+    if sqlite3_exec(cn.db, query, nil, nil, nil) != 0 {
+        return lastError(cn.db)
+    }
+    return ""
+}
+
+fn isBlank(s string) bool {
+    for ch in s {
+        if ch != ' ' && ch != '\n' && ch != '\t' && ch != '\r' && ch != ';' {
+            return false
+        }
+    }
+    return true
+}
+
+fn (cn *conn) Prepare(query string) (sql.DriverStmt, string) {
+    var* out = c.Calloc(1, 8)
+    var* tailp = c.Calloc(1, 8)
+    var* rc = sqlite3_prepare_v2(cn.db, query, -1, out, tailp)
+    var* st = c.LoadPtr(out)
+    var* tail = c.LoadPtr(tailp)
+    c.Free(out)
+    c.Free(tailp)
+    if rc != 0 {
+        return nil, lastError(cn.db)
+    }
+    if st == nil {
+        return nil, "sqlite: empty statement"
+    }
+    var* rest = ""
+    if tail != nil {
+        var* off = int(unsafe.Addr(tail) - unsafe.Addr(unsafe.StringData(query)))
+        if off >= 0 && off < len(query) {
+            rest = query[off:]
+        }
+    }
+    if isBlank(rest) {
+        rest = ""
+    }
+    return &stmt{cn: cn, st: st, rest: rest}, ""
+}
+
+fn (cn *conn) Begin() string {
+    return cn.run("BEGIN")
+}
+
+fn (cn *conn) Commit() string {
+    return cn.run("COMMIT")
+}
+
+fn (cn *conn) Rollback() string {
+    return cn.run("ROLLBACK")
+}
+
+fn (cn *conn) Close() string {
+    if cn.db == nil {
+        return ""
+    }
+    var* rc = sqlite3_close_v2(cn.db)
+    var* db = cn.db
+    cn.db = nil
+    if rc != 0 {
+        return lastError(db)
+    }
+    return ""
+}
+
+fn (s *stmt) bind(args []any) string {
+    sqlite3_reset(s.st)
+    sqlite3_clear_bindings(s.st)
+    var* want = sqlite3_bind_parameter_count(s.st)
+    if want != len(args) {
+        return "sqlite: expected " + want + " arguments, got " + len(args)
+    }
+    var* rc = 0
+    for i in 0..len(args) {
+        var* pos = i + 1
+        switch v = args[i].(type) {
+            case nil {
+                rc = sqlite3_bind_null(s.st, pos)
+            }
+            case int64 {
+                rc = sqlite3_bind_int64(s.st, pos, v)
+            }
+            case float {
+                rc = sqlite3_bind_double(s.st, pos, v)
+            }
+            case string {
+                rc = pgt_sqlite_bind_text(s.st, pos, v)
+            }
+            case []byte {
+                rc = pgt_sqlite_bind_blob(s.st, pos, unsafe.BytesData(v), len(v))
+            }
+            default {
+                return "sqlite: unsupported argument type at index " + i
+            }
+        }
+        if rc != 0 {
+            return lastError(s.cn.db)
+        }
+    }
+    return ""
+}
+
+fn (s *stmt) stepAll() string {
+    while true {
+        var* rc = sqlite3_step(s.st)
+        if rc == resultDone {
+            return ""
+        }
+        if rc != resultRow {
+            return lastError(s.cn.db)
+        }
+    }
+    return ""
+}
+
+fn (s *stmt) Exec(args []any) (sql.Result, string) {
+    if s.rest != "" && len(args) > 0 {
+        return sql.Result{}, "sqlite: arguments are not supported with multiple statements"
+    }
+    var* err = s.bind(args)
+    if err != "" {
+        return sql.Result{}, err
+    }
+    err = s.stepAll()
+    var* res = sql.Result{LastInsertId: sqlite3_last_insert_rowid(s.cn.db), RowsAffected: sqlite3_changes64(s.cn.db)}
+    sqlite3_reset(s.st)
+    if err != "" {
+        return sql.Result{}, err
+    }
+    if s.rest != "" {
+        var* next, perr = s.cn.Prepare(s.rest)
+        if perr != "" {
+            return sql.Result{}, perr
+        }
+        var* r, e = next.Exec([])
+        next.Close()
+        return r, e
+    }
+    return res, ""
+}
+
+fn (s *stmt) Query(args []any) (sql.DriverRows, string) {
+    if s.rest != "" {
+        return nil, "sqlite: multiple statements are not supported in queries"
+    }
+    var* err = s.bind(args)
+    if err != "" {
+        return nil, err
+    }
+    var* cols []string = []
+    for i in 0..sqlite3_column_count(s.st) {
+        cols = append(cols, c.GoString(sqlite3_column_name(s.st, i)))
+    }
+    return &rows{s: s, cols: cols, started: false, done: false}, ""
+}
+
+fn (s *stmt) Close() string {
+    if s.st == nil {
+        return ""
+    }
+    var* rc = sqlite3_finalize(s.st)
+    s.st = nil
+    if rc != 0 {
+        return lastError(s.cn.db)
+    }
+    return ""
+}
+
+fn (r *rows) Columns() []string {
+    return r.cols
+}
+
+fn (r *rows) Next() (bool, string) {
+    if r.done {
+        return false, ""
+    }
+    var* rc = sqlite3_step(r.s.st)
+    r.started = true
+    if rc == resultRow {
+        return true, ""
+    }
+    r.done = true
+    if rc == resultDone {
+        return false, ""
+    }
+    return false, lastError(r.s.cn.db)
+}
+
+fn (r *rows) Values() []any {
+    var* out []any = []
+    var* st = r.s.st
+    for i in 0..len(r.cols) {
+        var* t = sqlite3_column_type(st, i)
+        if t == typeInteger {
+            out = append(out, sqlite3_column_int64(st, i))
+        } else if t == typeFloat {
+            out = append(out, sqlite3_column_double(st, i))
+        } else if t == typeText {
+            var* p = sqlite3_column_text(st, i)
+            var* n = sqlite3_column_bytes(st, i)
+            out = append(out, textAt(p, n))
+        } else if t == typeBlob {
+            var* p = sqlite3_column_blob(st, i)
+            var* n = sqlite3_column_bytes(st, i)
+            out = append(out, blobAt(p, n))
+        } else {
+            out = append(out, nil)
+        }
+    }
+    return out
+}
+
+fn textAt(p *byte, n int) string {
+    if p == nil || n <= 0 {
+        return ""
+    }
+    var* buf = c.Calloc(1, int64(n) + 1)
+    unsafe.Copy(buf, p, int64(n))
+    var* s = c.GoString(buf)
+    c.Free(buf)
+    return s
+}
+
+fn blobAt(p *byte, n int) []byte {
+    var* out = make([]byte, n)
+    if p != nil && n > 0 {
+        unsafe.Copy(unsafe.BytesData(out), p, int64(n))
+    }
+    return out
+}
+
+fn (r *rows) Close() string {
+    if r.s.st != nil {
+        sqlite3_reset(r.s.st)
+    }
+    r.done = true
+    return ""
+}

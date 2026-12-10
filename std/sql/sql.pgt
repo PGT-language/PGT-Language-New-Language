@@ -1,0 +1,131 @@
+package sql
+
+struct DB {
+    connector Connector
+    conn DriverConn
+    closed bool
+    inTx bool
+}
+
+fn Open(c Connector) (*DB, string) {
+    if c == nil {
+        return nil, errNoConnector
+    }
+    var* conn, err = c.Connect()
+    if err != "" {
+        return nil, err
+    }
+    return &DB{connector: c, conn: conn, closed: false, inTx: false}, ""
+}
+
+fn (db *DB) DriverName() string {
+    return db.connector.DriverName()
+}
+
+fn (db *DB) Close() string {
+    if db.closed {
+        return ""
+    }
+    if db.inTx {
+        db.conn.Rollback()
+        db.inTx = false
+    }
+    db.closed = true
+    return db.conn.Close()
+}
+
+fn (db *DB) Exec(query string, args ...any) (Result, string) {
+    if db.closed {
+        return Result{}, errDBClosed
+    }
+    return execOn(db.conn, query, args)
+}
+
+fn (db *DB) Query(query string, args ...any) (*Rows, string) {
+    if db.closed {
+        return nil, errDBClosed
+    }
+    return queryOn(db.conn, query, args)
+}
+
+fn (db *DB) QueryRow(query string, args ...any) *Row {
+    if db.closed {
+        return &Row{err: errDBClosed}
+    }
+    return queryRowOn(db.conn, query, args)
+}
+
+fn (db *DB) Prepare(query string) (*Stmt, string) {
+    if db.closed {
+        return nil, errDBClosed
+    }
+    return prepareOn(db.conn, query)
+}
+
+fn (db *DB) Begin() (*Tx, string) {
+    if db.closed {
+        return nil, errDBClosed
+    }
+    if db.inTx {
+        return nil, errTxBusy
+    }
+    var* err = db.conn.Begin()
+    if err != "" {
+        return nil, err
+    }
+    db.inTx = true
+    return &Tx{db: db, done: false}, ""
+}
+
+fn execOn(conn DriverConn, query string, args []any) (Result, string) {
+    var* norm, nerr = normalizeArgs(args)
+    if nerr != "" {
+        return Result{}, nerr
+    }
+    var* st, err = conn.Prepare(query)
+    if err != "" {
+        return Result{}, err
+    }
+    var* res, eerr = st.Exec(norm)
+    var* cerr = st.Close()
+    if eerr != "" {
+        return Result{}, eerr
+    }
+    if cerr != "" {
+        return Result{}, cerr
+    }
+    return res, ""
+}
+
+fn queryOn(conn DriverConn, query string, args []any) (*Rows, string) {
+    var* norm, nerr = normalizeArgs(args)
+    if nerr != "" {
+        return nil, nerr
+    }
+    var* st, err = conn.Prepare(query)
+    if err != "" {
+        return nil, err
+    }
+    var* dr, qerr = st.Query(norm)
+    if qerr != "" {
+        st.Close()
+        return nil, qerr
+    }
+    return newRows(dr, st), ""
+}
+
+fn queryRowOn(conn DriverConn, query string, args []any) *Row {
+    var* rows, err = queryOn(conn, query, args)
+    if err != "" {
+        return &Row{err: err}
+    }
+    return &Row{rows: rows}
+}
+
+fn prepareOn(conn DriverConn, query string) (*Stmt, string) {
+    var* st, err = conn.Prepare(query)
+    if err != "" {
+        return nil, err
+    }
+    return &Stmt{st: st, closed: false}, ""
+}

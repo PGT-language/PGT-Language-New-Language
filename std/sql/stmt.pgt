@@ -1,0 +1,48 @@
+package sql
+
+struct Stmt {
+    st DriverStmt
+    closed bool
+}
+
+fn (s *Stmt) Exec(args ...any) (Result, string) {
+    if s.closed {
+        return Result{}, errStmtClosed
+    }
+    var* norm, nerr = normalizeArgs(args)
+    if nerr != "" {
+        return Result{}, nerr
+    }
+    return s.st.Exec(norm)
+}
+
+fn (s *Stmt) Query(args ...any) (*Rows, string) {
+    if s.closed {
+        return nil, errStmtClosed
+    }
+    var* norm, nerr = normalizeArgs(args)
+    if nerr != "" {
+        return nil, nerr
+    }
+    var* dr, err = s.st.Query(norm)
+    if err != "" {
+        return nil, err
+    }
+    return newRows(dr, nil), ""
+}
+
+fn (s *Stmt) QueryRow(args ...any) *Row {
+    var* rows, err = s.Query(args...)
+    if err != "" {
+        return &Row{err: err}
+    }
+    return &Row{rows: rows}
+}
+
+fn (s *Stmt) Close() string {
+    if s.closed {
+        return ""
+    }
+    s.closed = true
+    return s.st.Close()
+}

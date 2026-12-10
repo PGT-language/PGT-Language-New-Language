@@ -1,0 +1,322 @@
+package sql
+
+#use (
+    "reflect"
+    "unsafe"
+    "conv"
+    "c"
+)
+
+const maxInt64 uint64 = 9223372036854775807
+
+fn bytesToString(b []byte) string {
+    var* n = len(b)
+    var* p = c.Calloc(1, int64(n) + 1)
+    if n > 0 {
+        unsafe.Copy(p, unsafe.BytesData(b), int64(n))
+    }
+    var* s = c.GoString(p)
+    c.Free(p)
+    return s
+}
+
+fn stringToBytes(s string) []byte {
+    var* n = len(s)
+    var* out = make([]byte, n)
+    if n > 0 {
+        unsafe.Copy(unsafe.BytesData(out), unsafe.StringData(s), int64(n))
+    }
+    return out
+}
+
+fn copyBytes(b []byte) []byte {
+    var* n = len(b)
+    var* out = make([]byte, n)
+    if n > 0 {
+        unsafe.Copy(unsafe.BytesData(out), unsafe.BytesData(b), int64(n))
+    }
+    return out
+}
+
+fn normalizeArgs(args []any) ([]any, string) {
+    var* out []any = []
+    var* i = 0
+    for a in args {
+        switch v = a.(type) {
+            case nil {
+                out = append(out, nil)
+            }
+            case int {
+                out = append(out, int64(v))
+            }
+            case int64 {
+                out = append(out, v)
+            }
+            case char {
+                out = append(out, int64(v))
+            }
+            case byte {
+                out = append(out, int64(v))
+            }
+            case uint64 {
+                if v > maxInt64 {
+                    return out, "sql: argument " + i + " (uint64) overflows int64"
+                }
+                out = append(out, int64(v))
+            }
+            case float {
+                out = append(out, v)
+            }
+            case bool {
+                if v {
+                    out = append(out, int64(1))
+                } else {
+                    out = append(out, int64(0))
+                }
+            }
+            case string {
+                out = append(out, v)
+            }
+            case []byte {
+                out = append(out, v)
+            }
+            default {
+                return out, "sql: unsupported type " + typeNameOf(a) + " in argument " + i
+            }
+        }
+        i += 1
+    }
+    return out, ""
+}
+
+fn typeNameOf(a any) string {
+    return reflect.TypeName(a)
+}
+
+fn asString(src any) string {
+    switch v = src.(type) {
+        case nil { return "" }
+        case int64 { return str(v) }
+        case float { return str(v) }
+        case string { return v }
+        case []byte { return bytesToString(v) }
+    }
+    return ""
+}
+
+fn badConv(src any, to string) string {
+    return "converting " + describe(src) + " to " + to + " is not possible"
+}
+
+fn describe(src any) string {
+    switch v = src.(type) {
+        case nil { return "NULL" }
+        case int64 { return "int64 " + str(v) }
+        case float { return "float " + str(v) }
+        case string { return "string \"" + v + "\"" }
+        case []byte { return "[]byte" }
+    }
+    return "value"
+}
+
+fn parseUint(s string) (uint64, bool) {
+    if len(s) == 0 {
+        return 0, false
+    }
+    var* n uint64 = 0
+    for ch in s {
+        if ch < '0' || ch > '9' {
+            return 0, false
+        }
+        var* d = uint64(int64(ch - '0'))
+        if n > (18446744073709551615 - d) / 10 {
+            return 0, false
+        }
+        n = n * 10 + d
+    }
+    return n, true
+}
+
+fn toInt64(src any) (int64, string) {
+    switch v = src.(type) {
+        case nil {
+            return 0, ""
+        }
+        case int64 {
+            return v, ""
+        }
+        case float {
+            var* t = int64(v)
+            if float(t) != v {
+                return 0, badConv(src, "an integer")
+            }
+            return t, ""
+        }
+    }
+    var* s = asString(src)
+    if !conv.IsInt(s) {
+        return 0, badConv(src, "an integer")
+    }
+    return conv.ParseInt64(s), ""
+}
+
+fn toUint64(src any) (uint64, string) {
+    switch v = src.(type) {
+        case nil {
+            return 0, ""
+        }
+        case int64 {
+            if v < 0 {
+                return 0, badConv(src, "an unsigned integer")
+            }
+            return uint64(v), ""
+        }
+        case float {
+            if v < 0.0 || v >= 9223372036854775808.0 || float(int64(v)) != v {
+                return 0, badConv(src, "an unsigned integer")
+            }
+            return uint64(int64(v)), ""
+        }
+    }
+    var* n, ok = parseUint(asString(src))
+    if !ok {
+        return 0, badConv(src, "an unsigned integer")
+    }
+    return n, ""
+}
+
+fn toFloat(src any) (float, string) {
+    switch v = src.(type) {
+        case nil {
+            return 0.0, ""
+        }
+        case int64 {
+            return float(v), ""
+        }
+        case float {
+            return v, ""
+        }
+    }
+    var* s = asString(src)
+    if !conv.IsFloat(s) {
+        return 0.0, badConv(src, "a float")
+    }
+    return conv.ParseFloat(s), ""
+}
+
+fn toBool(src any) (bool, string) {
+    switch v = src.(type) {
+        case nil {
+            return false, ""
+        }
+        case int64 {
+            return v != 0, ""
+        }
+        case float {
+            return v != 0.0, ""
+        }
+    }
+    var* l = lower(asString(src))
+    if l == "1" || l == "true" || l == "t" {
+        return true, ""
+    }
+    if l == "0" || l == "false" || l == "f" {
+        return false, ""
+    }
+    return false, badConv(src, "a bool")
+}
+
+fn convertAssign(dest any, src any) string {
+    switch d = dest.(type) {
+        case nil {
+            return "destination is nil"
+        }
+        case *any {
+            if d == nil {
+                return "destination pointer is nil"
+            }
+            switch v = src.(type) {
+                case []byte { *d = copyBytes(v) }
+                default { *d = src }
+            }
+            return ""
+        }
+        case *string {
+            if d == nil {
+                return "destination pointer is nil"
+            }
+            *d = asString(src)
+            return ""
+        }
+        case *[]byte {
+            if d == nil {
+                return "destination pointer is nil"
+            }
+            switch v = src.(type) {
+                case nil { *d = make([]byte, 0) }
+                case []byte { *d = copyBytes(v) }
+                default { *d = stringToBytes(asString(src)) }
+            }
+            return ""
+        }
+        case *int {
+            if d == nil {
+                return "destination pointer is nil"
+            }
+            var* n, e = toInt64(src)
+            if e != "" {
+                return e
+            }
+            if n < -2147483648 || n > 2147483647 {
+                return "value " + str(n) + " overflows int"
+            }
+            *d = int(n)
+            return ""
+        }
+        case *int64 {
+            if d == nil {
+                return "destination pointer is nil"
+            }
+            var* n, e = toInt64(src)
+            if e != "" {
+                return e
+            }
+            *d = n
+            return ""
+        }
+        case *uint64 {
+            if d == nil {
+                return "destination pointer is nil"
+            }
+            var* n, e = toUint64(src)
+            if e != "" {
+                return e
+            }
+            *d = n
+            return ""
+        }
+        case *float {
+            if d == nil {
+                return "destination pointer is nil"
+            }
+            var* f, e = toFloat(src)
+            if e != "" {
+                return e
+            }
+            *d = f
+            return ""
+        }
+        case *bool {
+            if d == nil {
+                return "destination pointer is nil"
+            }
+            var* b, e = toBool(src)
+            if e != "" {
+                return e
+            }
+            *d = b
+            return ""
+        }
+    }
+    return "unsupported Scan destination type " + typeNameOf(dest)
+}
