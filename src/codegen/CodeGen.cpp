@@ -157,6 +157,8 @@ namespace pgt
                 for (const FieldInit &f : sl->fields)
                     collectExpr(f.value.get(), out);
             }
+            else if (auto *h = dynamic_cast<const HtmlExpr *>(e))
+                collectBlock(h->body, out);
         }
 
         template <typename T>

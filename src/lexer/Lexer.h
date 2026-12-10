@@ -18,6 +18,9 @@ namespace pgt
         explicit Lexer(std::string source) : src_(std::move(source))
         {
         }
+        Lexer(std::string source, int line, int col) : src_(std::move(source)), line_(line), col_(col)
+        {
+        }
         std::vector<Token> tokenize();
 
     private:
@@ -37,6 +40,8 @@ namespace pgt
         int hexEscape(int line, int col);
         Token lexAsmBody(int line, int col);
         Token lexCBody(int line, int col);
+        bool atHtmlBlock(const std::vector<Token> &out) const;
+        void lexHtml(std::vector<Token> &out, int line, int col);
         Tok prevKind_ = Tok::Eof;
         int prevEnd_ = 0;
         bool hasPrev_ = false;

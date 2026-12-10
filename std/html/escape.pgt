@@ -1,0 +1,213 @@
+package html
+
+fn isSpace(c char) bool {
+    return c == ' ' || c == '\t' || c == '\n' || c == '\r'
+}
+
+fn isLetter(c char) bool {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+fn isDigit(c char) bool {
+    return c >= '0' && c <= '9'
+}
+
+fn upperChar(c char) char {
+    if c >= 'a' && c <= 'z' {
+        return char(int(c) - 32)
+    }
+    return c
+}
+
+fn lowerChar(c char) char {
+    if c >= 'A' && c <= 'Z' {
+        return char(int(c) + 32)
+    }
+    return c
+}
+
+fn hexValue(c char) int {
+    if c >= '0' && c <= '9' {
+        return int(c) - int('0')
+    }
+    if c >= 'a' && c <= 'f' {
+        return int(c) - int('a') + 10
+    }
+    if c >= 'A' && c <= 'F' {
+        return int(c) - int('A') + 10
+    }
+    return -1
+}
+
+fn appendStr(out []char, s string) []char {
+    for i in 0..len(s) {
+        out = append(out, s[i])
+    }
+    return out
+}
+
+fn appendRune(out []char, cp int) []char {
+    if cp < 128 {
+        return append(out, char(cp))
+    }
+    if cp < 2048 {
+        out = append(out, char(192 + (cp >> 6)))
+        return append(out, char(128 + (cp & 63)))
+    }
+    if cp < 65536 {
+        out = append(out, char(224 + (cp >> 12)))
+        out = append(out, char(128 + ((cp >> 6) & 63)))
+        return append(out, char(128 + (cp & 63)))
+    }
+    out = append(out, char(240 + (cp >> 18)))
+    out = append(out, char(128 + ((cp >> 12) & 63)))
+    out = append(out, char(128 + ((cp >> 6) & 63)))
+    return append(out, char(128 + (cp & 63)))
+}
+
+fn Escape(s string) string {
+    var* out + {[]char} = []
+    var* changed = false
+    for i in 0..len(s) {
+        var* c = s[i]
+        if c == '&' {
+            out = appendStr(out, "&amp;")
+            changed = true
+        } else if c == '<' {
+            out = appendStr(out, "&lt;")
+            changed = true
+        } else if c == '>' {
+            out = appendStr(out, "&gt;")
+            changed = true
+        } else if c == '"' {
+            out = appendStr(out, "&quot;")
+            changed = true
+        } else if c == '\'' {
+            out = appendStr(out, "&#39;")
+            changed = true
+        } else {
+            out = append(out, c)
+        }
+    }
+    if !changed {
+        return s
+    }
+    return string(out)
+}
+
+fn namedEntity(name string) int {
+    if name == "amp" {
+        return 38
+    }
+    if name == "lt" {
+        return 60
+    }
+    if name == "gt" {
+        return 62
+    }
+    if name == "quot" {
+        return 34
+    }
+    if name == "apos" {
+        return 39
+    }
+    if name == "nbsp" {
+        return 160
+    }
+    if name == "copy" {
+        return 169
+    }
+    if name == "reg" {
+        return 174
+    }
+    if name == "hellip" {
+        return 8230
+    }
+    if name == "mdash" {
+        return 8212
+    }
+    if name == "ndash" {
+        return 8211
+    }
+    if name == "laquo" {
+        return 171
+    }
+    if name == "raquo" {
+        return 187
+    }
+    return -1
+}
+
+fn numericEntity(s string, at int) int {
+    var* i = at + 2
+    var* base = 10
+    if i < len(s) && (s[i] == 'x' || s[i] == 'X') {
+        base = 16
+        i++
+    }
+    var* v = 0
+    var* digits = 0
+    while i < len(s) && s[i] != ';' {
+        var* d = hexValue(s[i])
+        if d < 0 || d >= base {
+            return -1
+        }
+        if v <= 0x10FFFF {
+            v = v * base + d
+        }
+        digits++
+        i++
+    }
+    if i >= len(s) || digits == 0 {
+        return -1
+    }
+    if v == 0 || v > 0x10FFFF || (v >= 0xD800 && v <= 0xDFFF) {
+        return 0xFFFD
+    }
+    return v
+}
+
+fn entityEnd(s string, at int) int {
+    var* i = at + 1
+    while i < len(s) && i - at < 14 && s[i] != ';' && (isLetter(s[i]) || isDigit(s[i]) || s[i] == '#') {
+        i++
+    }
+    if i < len(s) && s[i] == ';' {
+        return i
+    }
+    return -1
+}
+
+fn decode(s string) string {
+    if indexOf(s, "&") < 0 {
+        return s
+    }
+    var* out + {[]char} = []
+    var* i = 0
+    var* n = len(s)
+    while i < n {
+        var* c = s[i]
+        if c != '&' {
+            out = append(out, c)
+            i++
+            continue
+        }
+        var* end = entityEnd(s, i)
+        var* cp = -1
+        if end > 0 {
+            if s[i + 1] == '#' {
+                cp = numericEntity(s, i)
+            } else {
+                cp = namedEntity(substr(s, i + 1, end - i - 1))
+            }
+        }
+        if cp < 0 {
+            out = append(out, c)
+            i++
+        } else {
+            out = appendRune(out, cp)
+            i = end + 1
+        }
+    }
+    return string(out)
+}

@@ -141,7 +141,8 @@ namespace pgt
                                 (target->importPath == "memory" && p.usesMalloc) ||
                                 (target->importPath == "maps" && p.usesMaps) ||
                                 (target->importPath == "asm" && p.usesAsm) ||
-                                (target->importPath == "c" && p.usesC);
+                                (target->importPath == "c" && p.usesC) ||
+                                (target->importPath == "html" && p.usesHtml);
                     if (!used)
                         failAt("\"" + imp.path + "\" imported and not used", p.file, imp.line, imp.col);
                 }

@@ -37,6 +37,8 @@ namespace pgt
             return "'asm'";
         case Tok::KwC:
             return "'c'";
+        case Tok::KwHtml:
+            return "'html'";
         case Tok::KwReturn:
             return "'return'";
         case Tok::KwUse:
@@ -195,6 +197,8 @@ namespace pgt
             return "KwAsm";
         case Tok::KwC:
             return "KwC";
+        case Tok::KwHtml:
+            return "KwHtml";
         case Tok::KwReturn:
             return "KwReturn";
         case Tok::KwUse:
@@ -865,7 +869,10 @@ namespace pgt
             }
             else if (std::isalpha(static_cast<unsigned char>(c)) || c == '_')
             {
-                out.push_back(lexWord());
+                if (atHtmlBlock(out))
+                    lexHtml(out, line, col);
+                else
+                    out.push_back(lexWord());
             }
             else if (c == '\'')
             {

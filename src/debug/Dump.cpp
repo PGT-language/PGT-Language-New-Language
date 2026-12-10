@@ -227,6 +227,13 @@ namespace pgt
                     n.kids.push_back(stmt(s.get()));
                 return n;
             }
+            if (auto *x = dynamic_cast<const HtmlExpr *>(e))
+            {
+                Node n = node("Html", "html { }", *x);
+                for (const StmtPtr &s : x->body)
+                    n.kids.push_back(stmt(s.get()));
+                return n;
+            }
             if (auto *x = dynamic_cast<const TypeAssert *>(e))
             {
                 Node n = node("TypeAssert", x->isTypeKeyword ? ".(type)" : ".(" + x->type.text() + ")", *x);

@@ -305,6 +305,8 @@ namespace pgt
             return genSelector(*sel);
         if (auto *fl = dynamic_cast<const FuncLit *>(&expr))
             return genFuncLit(*fl);
+        if (auto *h = dynamic_cast<const HtmlExpr *>(&expr))
+            return genHtml(*h);
         if (auto *idx = dynamic_cast<const Index *>(&expr))
             return genIndex(*idx);
         if (auto *sl = dynamic_cast<const SliceExpr *>(&expr))

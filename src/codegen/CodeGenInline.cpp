@@ -242,7 +242,7 @@ namespace pgt
         for (const auto &[name, syms] : fileImports_)
             if (syms->pkg->importPath == path)
                 return;
-        fail(std::string(path == std::string("c") ? "c" : "asm") + " block needs #use \"pgt/std/" + shown + "\"", line, col);
+        fail(std::string(path) + " block needs #use \"pgt/std/" + shown + "\"", line, col);
     }
 
     void CodeGen::genTopBlocks(const Program &p)
@@ -322,6 +322,22 @@ namespace pgt
         llvm::CallInst *call = builder_.CreateCall(ia, addrs);
         for (size_t i = 0; i < addrs.size(); ++i)
             call->addParamAttr(i, llvm::Attribute::get(ctx_, llvm::Attribute::ElementType, elems[i]));
+    }
+
+    CodeGen::Value CodeGen::genHtml(const HtmlExpr &node)
+    {
+        requireImport("html", "html", node.line, node.col);
+        std::vector<Temp> outer = std::move(temps_);
+        temps_.clear();
+        pushScope();
+        for (const StmtPtr &stmt : node.body)
+            genStmt(*stmt);
+        Var *acc = lookupLocal(node.acc);
+        llvm::Value *text = builder_.CreateLoad(llvmType(types_.stringT), acc->addr);
+        emitRetain(text, types_.stringT);
+        popScope();
+        temps_ = std::move(outer);
+        return owned({text, types_.stringT});
     }
 
     void CodeGen::genCBlock(const CStmt &stmt)

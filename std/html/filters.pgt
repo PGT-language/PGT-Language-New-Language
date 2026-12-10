@@ -1,0 +1,71 @@
+package html
+
+#use "strings"
+
+fn Upper(s string) string {
+    return upper(s)
+}
+
+fn Lower(s string) string {
+    return lower(s)
+}
+
+fn Trim(s string) string {
+    var* from = 0
+    var* to = len(s)
+    while from < to && isSpace(s[from]) {
+        from++
+    }
+    while to > from && isSpace(s[to - 1]) {
+        to--
+    }
+    return substr(s, from, to - from)
+}
+
+fn Capitalize(s string) string {
+    if len(s) == 0 {
+        return s
+    }
+    return upper(substr(s, 0, 1)) + lower(substr(s, 1, len(s) - 1))
+}
+
+fn Title(s string) string {
+    var* out + {[]char} = []
+    var* start = true
+    for i in 0..len(s) {
+        var* c = s[i]
+        if isSpace(c) {
+            start = true
+            out = append(out, c)
+        } else {
+            if start {
+                out = append(out, upperChar(c))
+            } else {
+                out = append(out, lowerChar(c))
+            }
+            start = false
+        }
+    }
+    return string(out)
+}
+
+fn Replace(s string, old string, repl string) string {
+    if len(old) == 0 {
+        return s
+    }
+    return strings.Replace(s, old, repl)
+}
+
+fn Join(items []string, sep string) string {
+    return strings.Join(items, sep)
+}
+
+fn Truncate(s string, n int) string {
+    if n < 0 {
+        n = 0
+    }
+    if len(s) <= n {
+        return s
+    }
+    return substr(s, 0, n) + "..."
+}

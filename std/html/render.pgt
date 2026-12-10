@@ -1,0 +1,54 @@
+package html
+
+fn Render(n *Node) string {
+    var* out + {[]char} = []
+    out = renderNode(n, out, false)
+    return string(out)
+}
+
+fn renderNode(n *Node, out []char, raw bool) []char {
+    if n.Type == TextNode {
+        if raw {
+            return appendStr(out, n.Data)
+        }
+        return appendStr(out, Escape(n.Data))
+    }
+    if n.Type == CommentNode {
+        out = appendStr(out, "<!--")
+        out = appendStr(out, n.Data)
+        return appendStr(out, "-->")
+    }
+    if n.Type == DoctypeNode {
+        out = appendStr(out, "<!DOCTYPE ")
+        out = appendStr(out, n.Tag)
+        return appendStr(out, ">")
+    }
+    if n.Type == DocumentNode {
+        for c in n.Children {
+            out = renderNode(c, out, false)
+        }
+        return out
+    }
+    out = appendStr(out, "<")
+    out = appendStr(out, n.Tag)
+    for a in n.Attrs {
+        out = appendStr(out, " ")
+        out = appendStr(out, a.Name)
+        if len(a.Value) > 0 {
+            out = appendStr(out, "=\"")
+            out = appendStr(out, Escape(a.Value))
+            out = appendStr(out, "\"")
+        }
+    }
+    out = appendStr(out, ">")
+    if isVoid(n.Tag) {
+        return out
+    }
+    var* inner = isRawText(n.Tag)
+    for c in n.Children {
+        out = renderNode(c, out, inner)
+    }
+    out = appendStr(out, "</")
+    out = appendStr(out, n.Tag)
+    return appendStr(out, ">")
+}

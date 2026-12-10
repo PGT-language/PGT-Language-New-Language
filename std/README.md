@@ -680,3 +680,55 @@ fmt: `fmt.Fprint`, `fmt.Fprintln`, `fmt.Fprintf` принимают первым
 Клиент (только `http://`, для `https://` ошибка `https is not supported yet`):
 
 - `Get(url)`, `Head(url)`, `Delete(url)`, `Post(url, contentType, body)`, `Put(url, contentType, body)` возвращают `(*Response, string)`; `Response{StatusCode, Status, Header, Body}`, `Status` вида `200 OK`. `Transfer-Encoding: chunked` разбирается.
+
+## html
+
+Работа с HTML целиком на PGT (`std/html`, пакет из нескольких файлов: `escape.pgt`, `filters.pgt`, `node.pgt`, `tokenizer.pgt`, `parser.pgt`, `render.pgt`, `query.pgt`). Подключается как `#use "html"`. Состоит из строковых функций, которые вызывает код шаблонов, и снисходительного разборщика HTML5-стиля.
+
+```pgt
+#use (
+    "html"
+    "fmt"
+)
+
+var* doc = html.Parse("<ul class=list><li>a &amp; b<li><a href='/x'>c</a></ul>")
+fmt.Println(html.Render(doc))
+fmt.Println(html.Text(doc.Find("ul")))
+fmt.Println(doc.Find("a").Attr("href"), len(doc.ByClass("list")))
+for e in html.Check("<div><span>x</div></b>") {
+    fmt.Println(e.Line, e.Col, e.Msg)
+}
+```
+
+Строковые функции:
+
+| Функция | Описание |
+|---|---|
+| `Escape(s string) string` | `& < > " '` в `&amp; &lt; &gt; &quot; &#39;` |
+| `Upper(s)`, `Lower(s)` | Регистр |
+| `Trim(s)` | Убирает ASCII-пробельные символы с обоих концов |
+| `Capitalize(s)` | Первая буква заглавная, остальные строчные |
+| `Title(s)` | `Capitalize` для каждого слова |
+| `Replace(s, old, repl string) string` | Заменяет все вхождения (пустой `old` оставляет строку как есть) |
+| `Join(items []string, sep string) string` | Склеивает строки через разделитель |
+| `Truncate(s string, n int) string` | Если `len(s) > n`, обрезает до `n` байт и добавляет `...` |
+
+Дерево: `struct Node { Type int; Tag string; Attrs []Attr; Children []*Node; Data string }`, `struct Attr { Name string; Value string }`. Константы типа узла: `DocumentNode`, `ElementNode`, `TextNode`, `CommentNode`, `DoctypeNode`. `Tag` у элемента в нижнем регистре, у doctype это имя (`html`); `Data` у текста уже с раскрытыми сущностями, у комментария это его содержимое. Ссылок на родителя нет (память с подсчётом ссылок, циклы не нужны).
+
+| Функция или метод | Описание |
+|---|---|
+| `Parse(src string) *Node` | Разбор, возвращает `DocumentNode` |
+| `Render(n *Node) string` | Обратно в HTML: `<!DOCTYPE html>`, пустые элементы без закрывающего тега, текст и значения атрибутов через `Escape` (внутри `script` и `style` текст как есть), атрибут с пустым значением выводится только именем |
+| `Text(n *Node) string` | Текст поддерева (комментарии и doctype пропускаются) |
+| `n.Attr(name) string`, `n.HasAttr(name) bool` | Атрибут по имени (без учёта регистра); нет атрибута: `""` / `false` |
+| `n.Find(tag) *Node` | Первый потомок-элемент с тегом, обход в глубину; нет такого: `nil` |
+| `n.FindAll(tag) []*Node` | Все такие потомки в порядке документа |
+| `n.ById(id) *Node` | Элемент с `id`, иначе `nil` |
+| `n.ByClass(cls) []*Node` | Элементы, у которых `cls` есть среди слов атрибута `class` |
+| `Check(src string) []ParseError` | Тот же разбор, но со списком проблем: `ParseError{Line, Col, Msg}`, строки и столбцы с 1, по возрастанию позиции |
+
+Что понимает разборщик: `<!DOCTYPE>` (без учёта регистра), комментарии, атрибуты в двойных и одинарных кавычках, без кавычек и без значения (имена приводятся к нижнему регистру, повторный атрибут отбрасывается), `<br/>` (самозакрытие работает для любого элемента), пустые элементы `area base br col embed hr img input link meta source track wbr`, сырой текст `script` и `style` (содержимое до соответствующего закрывающего тега), `title` и `textarea` (сущности раскрываются, тегов нет). Сущности в тексте и значениях атрибутов: `amp lt gt quot apos nbsp copy reg hellip mdash ndash laquo raquo`, десятичные `&#NN;` и шестнадцатеричные `&#xNN;` (результат в UTF-8, неверные коды дают U+FFFD), неизвестные имена и сущности без `;` остаются как есть.
+
+Неявные закрытия: `p` закрывается следующим блочным элементом (`div p ul ol table h1`-`h6 section header footer nav article aside form pre blockquote hr` и др.), `li` закрывает предыдущий `li`, `dt` и `dd` закрывают друг друга, `tr`, `td`, `th`, `thead`, `tbody`, `tfoot`, `option`, `optgroup` закрывают предыдущего соседа своего вида. Закрывающий тег закрывает все открытые элементы до подходящего; лишний закрывающий тег игнорируется; незакрытые элементы в конце ввода закрываются. Элементы `html`, `head` и `body` сами не создаются.
+
+`Check` сообщает: `unclosed element <x>` (кроме элементов с необязательным закрывающим тегом: `html head body p li dt dd tr td th option thead tbody tfoot colgroup`), `stray end tag </x>`, `end tag for void element </x>`, `unterminated comment`, `unterminated tag`, `duplicate attribute 'x'`.

@@ -423,6 +423,12 @@ namespace pgt
         Block body;
     };
 
+    struct HtmlExpr : Expr
+    {
+        std::string acc;
+        Block body;
+    };
+
     struct Receiver
     {
         std::string name;
@@ -500,6 +506,7 @@ namespace pgt
         bool usesMaps = false;
         bool usesAsm = false;
         bool usesC = false;
+        bool usesHtml = false;
     };
 
 }

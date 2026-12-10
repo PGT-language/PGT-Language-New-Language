@@ -21,6 +21,7 @@ add_executable(pgt
     src/main.cpp
     src/common/Paths.cpp
     src/lexer/Lexer.cpp
+    src/lexer/HtmlTemplate.cpp
     src/parser/Parser.cpp
     src/modfile/ModFile.cpp
     src/loader/Loader.cpp

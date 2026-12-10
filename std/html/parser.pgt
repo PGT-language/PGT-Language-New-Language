@@ -1,0 +1,166 @@
+package html
+
+struct Builder {
+    Doc *Node
+    Stack []*Node
+    Marks []int
+    Lx *Lexer
+}
+
+fn newNode(kind int, tag string) *Node {
+    return &Node{Type: kind, Tag: tag, Attrs: [], Children: [], Data: ""}
+}
+
+fn (b *Builder) top() *Node {
+    return b.Stack[len(b.Stack) - 1]
+}
+
+fn (b *Builder) add(n *Node) {
+    var* t = b.top()
+    t.Children = append(t.Children, n)
+}
+
+fn (b *Builder) popTo(depth int, report bool) {
+    while len(b.Stack) > depth {
+        var* last = len(b.Stack) - 1
+        var* n = b.Stack[last]
+        if report && !optionalEnd(n.Tag) {
+            b.Lx.fail(b.Marks[last], "unclosed element <" + n.Tag + ">")
+        }
+        b.Stack = b.Stack[:last]
+        b.Marks = b.Marks[:last]
+    }
+}
+
+fn inList(tag string, names []string) bool {
+    for x in names {
+        if x == tag {
+            return true
+        }
+    }
+    return false
+}
+
+fn (b *Builder) closeNearest(names []string, barriers []string) {
+    var* i = len(b.Stack) - 1
+    while i > 0 {
+        var* tag = b.Stack[i].Tag
+        if inList(tag, names) {
+            b.popTo(i, false)
+            return
+        }
+        if inList(tag, barriers) {
+            return
+        }
+        i--
+    }
+}
+
+fn closesP(tag string) bool {
+    return inList(tag, ["address", "article", "aside", "blockquote", "details", "div", "dl", "fieldset", "figure", "footer", "form", "h1", "h2", "h3", "h4", "h5", "h6", "header", "hr", "main", "menu", "nav", "ol", "p", "pre", "section", "table", "ul"])
+}
+
+fn (b *Builder) impliedClose(tag string) {
+    var* scope = ["html", "table", "td", "th", "caption", "button", "body"]
+    if closesP(tag) {
+        b.closeNearest(["p"], scope)
+    }
+    if tag == "li" {
+        b.closeNearest(["li"], ["ul", "ol", "table", "td", "th", "html", "body"])
+    } else if tag == "dt" || tag == "dd" {
+        b.closeNearest(["dt", "dd"], ["dl", "table", "td", "th", "html", "body"])
+    } else if tag == "tr" {
+        b.closeNearest(["tr"], ["table", "html", "body"])
+    } else if tag == "td" || tag == "th" {
+        b.closeNearest(["td", "th"], ["tr", "table", "html", "body"])
+    } else if tag == "thead" || tag == "tbody" || tag == "tfoot" {
+        b.closeNearest(["thead", "tbody", "tfoot"], ["table", "html", "body"])
+    } else if tag == "option" {
+        b.closeNearest(["option"], ["select", "datalist", "optgroup", "html", "body"])
+    } else if tag == "optgroup" {
+        b.closeNearest(["option", "optgroup"], ["select", "datalist", "html", "body"])
+    }
+}
+
+fn (b *Builder) start(t Token) {
+    b.impliedClose(t.Tag)
+    var* n = newNode(ElementNode, t.Tag)
+    n.Attrs = t.Attrs
+    b.add(n)
+    if t.Self || isVoid(t.Tag) {
+        return
+    }
+    b.Stack = append(b.Stack, n)
+    b.Marks = append(b.Marks, t.Pos)
+}
+
+fn (b *Builder) end(t Token) {
+    if isVoid(t.Tag) {
+        b.Lx.fail(t.Pos, "end tag for void element </" + t.Tag + ">")
+        return
+    }
+    var* i = len(b.Stack) - 1
+    while i > 0 && b.Stack[i].Tag != t.Tag {
+        i--
+    }
+    if i == 0 {
+        b.Lx.fail(t.Pos, "stray end tag </" + t.Tag + ">")
+        return
+    }
+    b.popTo(i + 1, true)
+    b.popTo(i, false)
+}
+
+fn (b *Builder) text(data string) {
+    var* t = b.top()
+    var* last = len(t.Children) - 1
+    if last >= 0 && t.Children[last].Type == TextNode {
+        t.Children[last].Data = t.Children[last].Data + data
+        return
+    }
+    var* n = newNode(TextNode, "")
+    n.Data = data
+    b.add(n)
+}
+
+fn build(src string) *Builder {
+    var* lx = lex(src)
+    var* doc = newNode(DocumentNode, "")
+    var* b = &Builder{Doc: doc, Stack: [doc], Marks: [0], Lx: lx}
+    for t in lx.Toks {
+        if t.Kind == TokText {
+            b.text(t.Data)
+        } else if t.Kind == TokStart {
+            b.start(t)
+        } else if t.Kind == TokEnd {
+            b.end(t)
+        } else if t.Kind == TokComment {
+            var* n = newNode(CommentNode, "")
+            n.Data = t.Data
+            b.add(n)
+        } else {
+            b.add(newNode(DoctypeNode, t.Tag))
+        }
+    }
+    b.popTo(1, true)
+    return b
+}
+
+fn Parse(src string) *Node {
+    return build(src).Doc
+}
+
+fn Check(src string) []ParseError {
+    var* errs = build(src).Lx.Errs
+    var* n = len(errs)
+    for i in 1..n {
+        var* e = errs[i]
+        var* j = i - 1
+        while j >= 0 && (errs[j].Line > e.Line || (errs[j].Line == e.Line && errs[j].Col > e.Col)) {
+            errs[j + 1] = errs[j]
+            j--
+        }
+        errs[j + 1] = e
+    }
+    return errs
+}

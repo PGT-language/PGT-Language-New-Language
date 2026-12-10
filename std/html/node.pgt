@@ -1,0 +1,64 @@
+package html
+
+const (
+    DocumentNode = 0
+    ElementNode = 1
+    TextNode = 2
+    CommentNode = 3
+    DoctypeNode = 4
+)
+
+struct Attr {
+    Name string
+    Value string
+}
+
+struct Node {
+    Type int
+    Tag string
+    Attrs []Attr
+    Children []*Node
+    Data string
+}
+
+struct ParseError {
+    Line int
+    Col int
+    Msg string
+}
+
+fn (n *Node) Attr(name string) string {
+    var* key = lower(name)
+    for a in n.Attrs {
+        if a.Name == key {
+            return a.Value
+        }
+    }
+    return ""
+}
+
+fn (n *Node) HasAttr(name string) bool {
+    var* key = lower(name)
+    for a in n.Attrs {
+        if a.Name == key {
+            return true
+        }
+    }
+    return false
+}
+
+fn isVoid(tag string) bool {
+    return tag == "area" || tag == "base" || tag == "br" || tag == "col" || tag == "embed" || tag == "hr" || tag == "img" || tag == "input" || tag == "link" || tag == "meta" || tag == "source" || tag == "track" || tag == "wbr"
+}
+
+fn isRawText(tag string) bool {
+    return tag == "script" || tag == "style"
+}
+
+fn isEscapableRaw(tag string) bool {
+    return tag == "title" || tag == "textarea"
+}
+
+fn optionalEnd(tag string) bool {
+    return tag == "html" || tag == "head" || tag == "body" || tag == "p" || tag == "li" || tag == "dt" || tag == "dd" || tag == "tr" || tag == "td" || tag == "th" || tag == "option" || tag == "thead" || tag == "tbody" || tag == "tfoot" || tag == "colgroup"
+}

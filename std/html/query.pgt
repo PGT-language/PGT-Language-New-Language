@@ -1,0 +1,99 @@
+package html
+
+fn Text(n *Node) string {
+    if n == nil {
+        return ""
+    }
+    var* out + {[]char} = []
+    out = collectText(n, out)
+    return string(out)
+}
+
+fn collectText(n *Node, out []char) []char {
+    if n.Type == TextNode {
+        return appendStr(out, n.Data)
+    }
+    if n.Type == CommentNode || n.Type == DoctypeNode {
+        return out
+    }
+    for c in n.Children {
+        out = collectText(c, out)
+    }
+    return out
+}
+
+fn (n *Node) Find(tag string) *Node {
+    var* key = lower(tag)
+    for c in n.Children {
+        if c.Type == ElementNode && c.Tag == key {
+            return c
+        }
+        var* found = c.Find(key)
+        if found != nil {
+            return found
+        }
+    }
+    return nil
+}
+
+fn (n *Node) FindAll(tag string) []*Node {
+    var* out + {[]*Node} = []
+    return collectTag(n, lower(tag), out)
+}
+
+fn collectTag(n *Node, tag string, out []*Node) []*Node {
+    for c in n.Children {
+        if c.Type == ElementNode && c.Tag == tag {
+            out = append(out, c)
+        }
+        out = collectTag(c, tag, out)
+    }
+    return out
+}
+
+fn (n *Node) ById(id string) *Node {
+    for c in n.Children {
+        if c.Type == ElementNode && c.HasAttr("id") && c.Attr("id") == id {
+            return c
+        }
+        var* found = c.ById(id)
+        if found != nil {
+            return found
+        }
+    }
+    return nil
+}
+
+fn hasClass(n *Node, cls string) bool {
+    var* list = n.Attr("class")
+    var* i = 0
+    var* size = len(list)
+    while i < size {
+        while i < size && isSpace(list[i]) {
+            i++
+        }
+        var* start = i
+        while i < size && !isSpace(list[i]) {
+            i++
+        }
+        if i > start && substr(list, start, i - start) == cls {
+            return true
+        }
+    }
+    return false
+}
+
+fn (n *Node) ByClass(cls string) []*Node {
+    var* out + {[]*Node} = []
+    return collectClass(n, cls, out)
+}
+
+fn collectClass(n *Node, cls string, out []*Node) []*Node {
+    for c in n.Children {
+        if c.Type == ElementNode && hasClass(c, cls) {
+            out = append(out, c)
+        }
+        out = collectClass(c, cls, out)
+    }
+    return out
+}

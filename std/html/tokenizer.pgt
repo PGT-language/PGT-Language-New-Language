@@ -1,0 +1,284 @@
+package html
+
+#use "strings"
+
+const (
+    TokText = 0
+    TokStart = 1
+    TokEnd = 2
+    TokComment = 3
+    TokDoctype = 4
+)
+
+struct Token {
+    Kind int
+    Tag string
+    Attrs []Attr
+    Self bool
+    Data string
+    Pos int
+}
+
+struct Lexer {
+    Src string
+    Pos int
+    Toks []Token
+    Errs []ParseError
+}
+
+fn lineCol(src string, off int) []int {
+    var* line = 1
+    var* last = -1
+    for i in 0..off {
+        if src[i] == '\n' {
+            line++
+            last = i
+        }
+    }
+    return [line, off - last]
+}
+
+fn (lx *Lexer) fail(off int, msg string) {
+    var* lc = lineCol(lx.Src, off)
+    lx.Errs = append(lx.Errs, ParseError{Line: lc[0], Col: lc[1], Msg: msg})
+}
+
+fn (lx *Lexer) at(sub string, i int) bool {
+    return i + len(sub) <= len(lx.Src) && substr(lx.Src, i, len(sub)) == sub
+}
+
+fn (lx *Lexer) atFold(sub string, i int) bool {
+    return i + len(sub) <= len(lx.Src) && lower(substr(lx.Src, i, len(sub))) == sub
+}
+
+fn (lx *Lexer) push(t Token) {
+    lx.Toks = append(lx.Toks, t)
+}
+
+fn (lx *Lexer) skipSpace(i int) int {
+    while i < len(lx.Src) && isSpace(lx.Src[i]) {
+        i++
+    }
+    return i
+}
+
+fn (lx *Lexer) readName(i int) int {
+    var* s = lx.Src
+    while i < len(s) && !isSpace(s[i]) && s[i] != '/' && s[i] != '>' {
+        i++
+    }
+    return i
+}
+
+fn (lx *Lexer) lexComment(i int) int {
+    var* end = indexOfFrom(lx.Src, "-->", i + 4)
+    if end < 0 {
+        lx.fail(i, "unterminated comment")
+        lx.push(Token{Kind: TokComment, Tag: "", Attrs: [], Self: false, Data: substr(lx.Src, i + 4, len(lx.Src) - i - 4), Pos: i})
+        return len(lx.Src)
+    }
+    lx.push(Token{Kind: TokComment, Tag: "", Attrs: [], Self: false, Data: substr(lx.Src, i + 4, end - i - 4), Pos: i})
+    return end + 3
+}
+
+fn (lx *Lexer) lexBang(i int) int {
+    if lx.at("<!--", i) {
+        return lx.lexComment(i)
+    }
+    var* end = indexOfFrom(lx.Src, ">", i)
+    if end < 0 {
+        lx.fail(i, "unterminated tag")
+        return len(lx.Src)
+    }
+    if lx.atFold("<!doctype", i) {
+        var* body = Trim(substr(lx.Src, i + 9, end - i - 9))
+        var* stop = 0
+        while stop < len(body) && !isSpace(body[stop]) {
+            stop++
+        }
+        lx.push(Token{Kind: TokDoctype, Tag: lower(substr(body, 0, stop)), Attrs: [], Self: false, Data: "", Pos: i})
+    } else {
+        lx.push(Token{Kind: TokComment, Tag: "", Attrs: [], Self: false, Data: substr(lx.Src, i + 2, end - i - 2), Pos: i})
+    }
+    return end + 1
+}
+
+fn indexOfFrom(s string, sub string, from int) int {
+    if from > len(s) {
+        return -1
+    }
+    return strings.IndexFrom(s, sub, from)
+}
+
+fn (lx *Lexer) lexEnd(i int) int {
+    var* end = indexOfFrom(lx.Src, ">", i)
+    if end < 0 {
+        lx.fail(i, "unterminated tag")
+        return len(lx.Src)
+    }
+    var* stop = lx.readName(i + 2)
+    if stop > end {
+        stop = end
+    }
+    lx.push(Token{Kind: TokEnd, Tag: lower(substr(lx.Src, i + 2, stop - i - 2)), Attrs: [], Self: false, Data: "", Pos: i})
+    return end + 1
+}
+
+fn (lx *Lexer) lexStart(i int) int {
+    var* s = lx.Src
+    var* n = len(s)
+    var* j = lx.readName(i + 1)
+    var* tag = lower(substr(s, i + 1, j - i - 1))
+    var* attrs + {[]Attr} = []
+    var* self = false
+    var* closed = false
+    while j < n {
+        j = lx.skipSpace(j)
+        if j >= n {
+            break
+        }
+        if s[j] == '>' {
+            j++
+            closed = true
+            break
+        }
+        if s[j] == '/' {
+            if j + 1 < n && s[j + 1] == '>' {
+                self = true
+                closed = true
+                j += 2
+                break
+            }
+            j++
+            continue
+        }
+        var* ns = j
+        j++
+        while j < n && !isSpace(s[j]) && s[j] != '=' && s[j] != '>' && s[j] != '/' {
+            j++
+        }
+        var* name = lower(substr(s, ns, j - ns))
+        var* value = ""
+        var* k = lx.skipSpace(j)
+        if k < n && s[k] == '=' {
+            k = lx.skipSpace(k + 1)
+            if k < n && (s[k] == '"' || s[k] == '\'') {
+                var* q = s[k]
+                var* e = k + 1
+                while e < n && s[e] != q {
+                    e++
+                }
+                if e >= n {
+                    lx.fail(i, "unterminated tag")
+                    return n
+                }
+                value = decode(substr(s, k + 1, e - k - 1))
+                j = e + 1
+            } else {
+                var* e = k
+                while e < n && !isSpace(s[e]) && s[e] != '>' {
+                    e++
+                }
+                value = decode(substr(s, k, e - k))
+                j = e
+            }
+        }
+        var* dup = false
+        for a in attrs {
+            if a.Name == name {
+                dup = true
+            }
+        }
+        if dup {
+            lx.fail(ns, "duplicate attribute '" + name + "'")
+        } else {
+            attrs = append(attrs, Attr{Name: name, Value: value})
+        }
+    }
+    if !closed {
+        lx.fail(i, "unterminated tag")
+        return n
+    }
+    lx.push(Token{Kind: TokStart, Tag: tag, Attrs: attrs, Self: self, Data: "", Pos: i})
+    if self || (!isRawText(tag) && !isEscapableRaw(tag)) {
+        return j
+    }
+    var* stop = j
+    var* found = false
+    while stop < n && !found {
+        var* at = indexOfFrom(s, "</", stop)
+        if at < 0 {
+            stop = n
+            break
+        }
+        if lx.atFold("</" + tag, at) {
+            var* after = at + 2 + len(tag)
+            if after >= n || isSpace(s[after]) || s[after] == '/' || s[after] == '>' {
+                stop = at
+                found = true
+                break
+            }
+        }
+        stop = at + 2
+    }
+    if stop > j {
+        var* raw = substr(s, j, stop - j)
+        if isEscapableRaw(tag) {
+            raw = decode(raw)
+        }
+        lx.push(Token{Kind: TokText, Tag: "", Attrs: [], Self: false, Data: raw, Pos: j})
+    }
+    return stop
+}
+
+fn (lx *Lexer) lexText(i int) int {
+    var* s = lx.Src
+    var* n = len(s)
+    var* j = i + 1
+    while j < n {
+        if s[j] == '<' && j + 1 < n && (isLetter(s[j + 1]) || s[j + 1] == '/' || s[j + 1] == '!' || s[j + 1] == '?') {
+            break
+        }
+        j++
+    }
+    lx.push(Token{Kind: TokText, Tag: "", Attrs: [], Self: false, Data: decode(substr(s, i, j - i)), Pos: i})
+    return j
+}
+
+fn lex(src string) *Lexer {
+    var* lx = &Lexer{Src: src, Pos: 0, Toks: [], Errs: []}
+    var* n = len(src)
+    var* i = 0
+    while i < n {
+        if src[i] != '<' || i + 1 >= n {
+            i = lx.lexText(i)
+            continue
+        }
+        var* c = src[i + 1]
+        if c == '!' {
+            i = lx.lexBang(i)
+        } else if c == '?' {
+            var* end = indexOfFrom(src, ">", i)
+            if end < 0 {
+                lx.fail(i, "unterminated tag")
+                i = n
+            } else {
+                lx.push(Token{Kind: TokComment, Tag: "", Attrs: [], Self: false, Data: substr(src, i + 1, end - i - 1), Pos: i})
+                i = end + 1
+            }
+        } else if c == '/' {
+            if i + 2 < n && isLetter(src[i + 2]) {
+                i = lx.lexEnd(i)
+            } else if i + 2 < n && src[i + 2] == '>' {
+                i += 3
+            } else {
+                i = lx.lexText(i)
+            }
+        } else if isLetter(c) {
+            i = lx.lexStart(i)
+        } else {
+            i = lx.lexText(i)
+        }
+    }
+    return lx
+}
