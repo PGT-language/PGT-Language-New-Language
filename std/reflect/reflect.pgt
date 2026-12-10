@@ -329,7 +329,6 @@ fn SetString(a any, v string) {
 
 extern fn pgt_array_make(out *byte, len int64, cap int64, elemSize int64, drop *byte)
 extern fn pgt_release(p *byte)
-extern fn pgt_retain(p *byte)
 
 const arrayHeader int64 = 32
 
@@ -385,8 +384,6 @@ fn SliceElem(t *Type, p *byte, i int) *byte {
 }
 
 fn StorePointer(p *byte, v *byte) {
-    pgt_retain(v)
-    pgt_release(unsafe.LoadPtr(p))
     unsafe.StorePtr(p, v)
 }
 
@@ -410,7 +407,6 @@ fn StorePointerSlice(p *byte, items []*byte) {
     var* hdr = unsafe.Alloc(arrayHeader, nil)
     pgt_array_make(hdr, n, n, 8, nil)
     for i in 0..len(items) {
-        pgt_retain(items[i])
         unsafe.StorePtr(unsafe.Add(unsafe.LoadPtr(hdr), int64(i) * 8), items[i])
     }
     pgt_release(unsafe.LoadPtr(unsafe.Add(p, 24)))
