@@ -326,3 +326,108 @@ fn SetChar(a any, v char) {
 fn SetString(a any, v string) {
     unsafe.StoreString(target("SetString", a, KindString, "string"), v)
 }
+
+extern fn pgt_array_make(out *byte, len int64, cap int64, elemSize int64, drop *byte)
+extern fn pgt_release(p *byte)
+extern fn pgt_retain(p *byte)
+
+const arrayHeader int64 = 32
+
+fn Desc(t *Type) *byte {
+    return pgt_i_cast_byte(t)
+}
+
+fn FieldCount(t *Type) int {
+    if t == nil || t.Kind != KindStruct {
+        return 0
+    }
+    return t.NumField
+}
+
+fn FieldNameAt(t *Type, i int) string {
+    return unsafe.LoadString(fieldEntry(t, i))
+}
+
+fn FieldTagAt(t *Type, i int) string {
+    return unsafe.LoadString(unsafe.Add(fieldEntry(t, i), 24))
+}
+
+fn FieldTypeAt(t *Type, i int) *Type {
+    return pgt_i_cast_type(unsafe.LoadPtr(unsafe.Add(fieldEntry(t, i), 8)))
+}
+
+fn FieldOffset(t *Type, i int) int64 {
+    return unsafe.LoadInt64(unsafe.Add(fieldEntry(t, i), 16))
+}
+
+fn FieldPtr(t *Type, base *byte, i int) *byte {
+    return unsafe.Add(base, FieldOffset(t, i))
+}
+
+fn New(t *Type) *byte {
+    return unsafe.Alloc(t.Size, t.Drop)
+}
+
+fn PointerTo(t *Type, p *byte) any {
+    return unsafe.MakeAny(p, pgt_i_cast_byte(t))
+}
+
+fn Load(t *Type, p *byte) any {
+    return Wrap(t, p)
+}
+
+fn SliceLen(p *byte) int {
+    return int(unsafe.LoadInt64(unsafe.Add(p, 8)))
+}
+
+fn SliceElem(t *Type, p *byte, i int) *byte {
+    return unsafe.Add(unsafe.LoadPtr(p), int64(i) * t.Size)
+}
+
+fn ReleaseSlot(p *byte) {
+    pgt_release(unsafe.LoadPtr(p))
+}
+
+fn StorePointer(p *byte, v *byte) {
+    pgt_retain(v)
+    pgt_release(unsafe.LoadPtr(p))
+    unsafe.StorePtr(p, v)
+}
+
+fn StoreSlice(p *byte, elem *Type, items []*byte) {
+    var* n = int64(len(items))
+    var* hdr = unsafe.Alloc(arrayHeader, nil)
+    pgt_array_make(hdr, n, n, elem.Size, elem.Drop)
+    for i in 0..len(items) {
+        var* dst = unsafe.Add(unsafe.LoadPtr(hdr), int64(i) * elem.Size)
+        unsafe.Copy(dst, items[i], elem.Size)
+        if elem.Retain != nil {
+            unsafe.CallPtr(elem.Retain, dst)
+        }
+    }
+    pgt_release(unsafe.LoadPtr(p))
+    unsafe.Copy(p, hdr, arrayHeader)
+}
+
+fn StorePointerSlice(p *byte, items []*byte) {
+    var* n = int64(len(items))
+    var* hdr = unsafe.Alloc(arrayHeader, nil)
+    pgt_array_make(hdr, n, n, 8, nil)
+    for i in 0..len(items) {
+        pgt_retain(items[i])
+        unsafe.StorePtr(unsafe.Add(unsafe.LoadPtr(hdr), int64(i) * 8), items[i])
+    }
+    pgt_release(unsafe.LoadPtr(p))
+    unsafe.Copy(p, hdr, arrayHeader)
+}
+
+fn StoreBytes(p *byte, data []byte) {
+    var* n = int64(len(data))
+    var* hdr = unsafe.Alloc(arrayHeader, nil)
+    pgt_array_make(hdr, n, n, 1, nil)
+    if n > 0 {
+        unsafe.Copy(unsafe.LoadPtr(hdr), unsafe.BytesData(data), n)
+    }
+    pgt_release(unsafe.LoadPtr(p))
+    unsafe.Copy(p, hdr, arrayHeader)
+}
