@@ -1,0 +1,249 @@
+package orm
+
+#use "time"
+
+struct setItem {
+    col string
+    val any
+    f *Field
+}
+
+fn (db *DB) modelTarget() *target {
+    if !db.st.hasModel {
+        return nil
+    }
+    var* tg = parseTarget(db.st.model)
+    if tg.err != "" {
+        return nil
+    }
+    return tg
+}
+
+fn pkValueClause(tg *target) (clause, bool) {
+    var* none = clause{}
+    if tg == nil || tg.schema == nil || tg.schema.PK == nil {
+        return none, false
+    }
+    if tg.kind == tgSingle {
+        if tg.schema.PK.isZero(tg.base) {
+            return none, false
+        }
+        return pkClause(tg.schema.PK.get(tg.base), kindAnd), true
+    }
+    var* ids []any = []
+    for i in 0..tg.count() {
+        var* p = tg.elem(i)
+        if !tg.schema.PK.isZero(p) {
+            ids = append(ids, tg.schema.PK.get(p))
+        }
+    }
+    if len(ids) == 0 {
+        return none, false
+    }
+    return clause{pk: true, args: [ids], kind: kindAnd}, true
+}
+
+fn (db *DB) runUpdate(sets []setItem, tg *target) *DB {
+    var* n = db.clone()
+    var* msch = n.scopeSchema(nil)
+    if tg != nil && msch == nil {
+        msch = tg.schema
+    }
+    var* table = n.tableName(msch)
+    if table == "" {
+        return n.fail(ErrNoModel)
+    }
+    var* pc, hasPK = pkValueClause(tg)
+    if hasPK {
+        n.st.wheres = append(n.st.wheres, pc)
+    }
+    if len(n.st.wheres) == 0 && !n.st.allowGlobal {
+        return n.fail(ErrMissingWhere)
+    }
+    var* work, a = n.atomicBegin()
+    if work.Error != "" {
+        return n.fail(work.Error)
+    }
+    var* err = work.updateTx(msch, table, sets, tg)
+    n.RowsAffected = work.RowsAffected
+    n.Error = work.atomicEnd(a, err)
+    return n
+}
+
+fn (db *DB) updateTx(msch *Schema, table string, sets []setItem, tg *target) string {
+    var* m any = nil
+    var* sess = db.session()
+    if tg != nil && tg.kind == tgSingle {
+        m = modelAny(tg.schema, tg.base)
+    }
+    var* err = callBeforeSave(sess, m)
+    if err != "" {
+        return err
+    }
+    err = callBeforeUpdate(sess, m)
+    if err != "" {
+        return err
+    }
+    var* items []setItem = []
+    for s in sets {
+        items = append(items, s)
+    }
+    if msch != nil && msch.Updated != nil {
+        var* has = false
+        for s in items {
+            if s.col == msch.Updated.Col {
+                has = true
+            }
+        }
+        if !has {
+            items = append(items, setItem{col: msch.Updated.Col, val: time.Now(), f: msch.Updated})
+        }
+    }
+    if len(items) > 0 {
+        var* q = "UPDATE " + quoteTable(table) + " SET "
+        var* args []any = []
+        for i in 0..len(items) {
+            if i > 0 {
+                q += ", "
+            }
+            q += quote(items[i].col) + " = ?"
+            args = append(args, items[i].val)
+        }
+        var* w, wa = db.whereSQL(msch, "")
+        q += w
+        for x in wa {
+            args = append(args, x)
+        }
+        var* res, eerr = db.execSQL(q, args)
+        if eerr != "" {
+            return eerr
+        }
+        db.RowsAffected = res.RowsAffected
+        if tg != nil && tg.kind == tgSingle {
+            for s in items {
+                if s.f != nil {
+                    s.f.set(tg.base, s.val)
+                }
+            }
+        }
+    }
+    err = callAfterUpdate(sess, m)
+    if err != "" {
+        return err
+    }
+    return callAfterSave(sess, m)
+}
+
+fn (db *DB) setItemFor(msch *Schema, name string, value any) setItem {
+    if msch != nil {
+        var* f = msch.byName(name)
+        if f != nil {
+            return setItem{col: f.Col, val: value, f: f}
+        }
+    }
+    return setItem{col: name, val: value}
+}
+
+fn (db *DB) Update(column string, value any) *DB {
+    if db.Error != "" {
+        return db
+    }
+    var* tg = db.modelTarget()
+    var* msch = db.scopeSchema(nil)
+    return db.runUpdate([db.setItemFor(msch, column, value)], tg)
+}
+
+fn (db *DB) Updates(values any) *DB {
+    if db.Error != "" {
+        return db
+    }
+    var* tg = db.modelTarget()
+    var* msch = db.scopeSchema(nil)
+    var* sets []setItem = []
+    switch v = values.(type) {
+        case map[string]any {
+            for k, val in v {
+                sets = append(sets, db.setItemFor(msch, k, val))
+            }
+        }
+        default {
+            var* vt = parseTarget(values)
+            if vt.err != "" || vt.kind != tgSingle {
+                return db.clone().fail("orm: Updates expects a map or a struct")
+            }
+            if msch == nil {
+                msch = vt.schema
+            }
+            for f in vt.schema.Fields {
+                if !f.PK && !f.isZero(vt.base) {
+                    sets = append(sets, setItem{col: f.Col, val: f.get(vt.base), f: msch.byName(f.Name)})
+                }
+            }
+        }
+    }
+    return db.runUpdate(sets, tg)
+}
+
+fn (db *DB) Save(value any) *DB {
+    var* n = db.clone()
+    if n.Error != "" {
+        return n
+    }
+    var* tg = parseTarget(value)
+    if tg.err != "" {
+        return n.fail(tg.err)
+    }
+    if tg.kind != tgSingle {
+        var* work, a = n.atomicBegin()
+        if work.Error != "" {
+            return n.fail(work.Error)
+        }
+        var* err = ""
+        for i in 0..tg.count() {
+            var* one = work.saveOne(tg.schema, tg.elem(i))
+            if one != "" {
+                err = one
+                break
+            }
+        }
+        n.Error = work.atomicEnd(a, err)
+        return n
+    }
+    var* err = n.saveOne(tg.schema, tg.base)
+    n.Error = err
+    return n
+}
+
+fn (db *DB) saveOne(sch *Schema, base *byte) string {
+    var* m = modelAny(sch, base)
+    var* one = db.session()
+    one.st.hasModel = true
+    one.st.model = m
+    if m == nil || sch.PK == nil || sch.PK.isZero(base) {
+        var* res = db.session().createPtr(sch, base)
+        return res
+    }
+    var* tg = &target{schema: sch, kind: tgSingle, base: base, elemType: sch.Type}
+    var* sets []setItem = []
+    for f in sch.Fields {
+        if !f.PK {
+            sets = append(sets, setItem{col: f.Col, val: f.get(base), f: f})
+        }
+    }
+    var* sc = db.session()
+    sc.st.hasModel = true
+    sc.st.model = m
+    var* upd = sc.runUpdate(sets, tg)
+    if upd.Error != "" {
+        return upd.Error
+    }
+    if upd.RowsAffected == 0 {
+        return db.session().createPtr(sch, base)
+    }
+    return ""
+}
+
+fn (db *DB) createPtr(sch *Schema, base *byte) string {
+    var* total int64 = 0
+    return db.createOne(sch, base, &total)
+}

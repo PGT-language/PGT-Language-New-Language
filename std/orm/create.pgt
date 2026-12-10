@@ -76,6 +76,8 @@ fn (db *DB) Create(value any) *DB {
 }
 
 fn (db *DB) saveBelongsTo(sch *Schema, base *byte, total *int64) string {
+    var* sub = db.clone()
+    sub.st.table = ""
     for r in sch.Rels {
         if sch.resolve(r) != "" || r.Kind != relBelongsTo {
             continue
@@ -86,7 +88,7 @@ fn (db *DB) saveBelongsTo(sch *Schema, base *byte, total *int64) string {
             continue
         }
         if ts.PK != nil && ts.PK.isZero(p) {
-            var* err = db.createOne(ts, p, total)
+            var* err = sub.createOne(ts, p, total)
             if err != "" {
                 return err
             }
@@ -97,6 +99,8 @@ fn (db *DB) saveBelongsTo(sch *Schema, base *byte, total *int64) string {
 }
 
 fn (db *DB) saveChildren(sch *Schema, base *byte, total *int64) string {
+    var* sub = db.clone()
+    sub.st.table = ""
     for r in sch.Rels {
         if sch.resolve(r) != "" || r.Kind == relBelongsTo {
             continue
@@ -115,14 +119,14 @@ fn (db *DB) saveChildren(sch *Schema, base *byte, total *int64) string {
             r.FK.set(p, r.Ref.get(base))
             var* exists = false
             if ts.PK != nil && !ts.PK.isZero(p) {
-                var* res, err = db.execSQL("UPDATE " + quote(ts.Table) + " SET " + quote(r.FK.Col) + " = ? WHERE " + quote(ts.PK.Col) + " = ?", [r.FK.get(p), ts.PK.get(p)])
+                var* res, err = sub.execSQL("UPDATE " + quote(ts.Table) + " SET " + quote(r.FK.Col) + " = ? WHERE " + quote(ts.PK.Col) + " = ?", [r.FK.get(p), ts.PK.get(p)])
                 if err != "" {
                     return err
                 }
                 exists = res.RowsAffected > 0
             }
             if !exists {
-                var* cerr = db.createOne(ts, p, total)
+                var* cerr = sub.createOne(ts, p, total)
                 if cerr != "" {
                     return cerr
                 }
