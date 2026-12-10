@@ -267,6 +267,9 @@ fn (p *Parser) parseProgram() *ast.Program {
         if k == token.KwC {
             prog.UsesC = true
         }
+        if k == token.KwHtml {
+            prog.UsesHtml = true
+        }
         var* afterDot = i > 0 && toks[i - 1].Kind == token.Dot
         if k == token.KwMap {
             prog.UsesMaps = true
@@ -1243,6 +1246,15 @@ fn (p *Parser) parsePrimary() *ast.Expr {
         case token.KwNil {
             p.advance()
             return p.expr(ast.ExprNilLit, t)
+        }
+        case token.KwHtml {
+            var* node = p.expr(ast.ExprHtml, t)
+            p.advance()
+            node.Body = p.parseBlock("after 'html'")
+            if !p.failed && len(node.Body) > 0 {
+                node.Name = node.Body[0].Name
+            }
+            return node
         }
         case token.String {
             var* lit = p.expr(ast.ExprStringLit, t)

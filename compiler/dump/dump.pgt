@@ -242,6 +242,13 @@ fn expr(e *ast.Expr) *Node {
             }
             return n
         }
+        case ast.ExprHtml {
+            var* n = newNode("Html", "html { }", e.Line, e.Col)
+            for st in e.Body {
+                n.Kids = append(n.Kids, stmt(st))
+            }
+            return n
+        }
         case ast.ExprTypeAssert {
             var* label = ".(type)"
             if !e.IsTypeKeyword {

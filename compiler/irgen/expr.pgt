@@ -90,6 +90,10 @@ fn (g *Gen) genExpr(e *ast.Expr, hint *Type) Value {
             g.fail("function values are not supported yet", e.Line, e.Col)
             return g.dummy()
         }
+        case ast.ExprHtml {
+            g.fail("html blocks are not supported by the self-hosted compiler yet", e.Line, e.Col)
+            return g.dummy()
+        }
         case ast.ExprTernary { return g.genTernary(e, h) }
         case ast.ExprIntLit { return g.genIntLit(e, h) }
         case ast.ExprFloatLit { return Value{V: floatText(e.FloatVal), T: g.tt.floatT} }

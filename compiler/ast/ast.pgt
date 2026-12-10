@@ -68,6 +68,7 @@ const (
     ExprTypeAssert
     ExprTernary
     ExprFuncLit
+    ExprHtml
 )
 
 const (
@@ -367,4 +368,5 @@ struct Program {
     UsesMaps bool
     UsesAsm bool
     UsesC bool
+    UsesHtml bool
 }
