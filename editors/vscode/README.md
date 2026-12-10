@@ -2,6 +2,10 @@
 
 Syntax highlighting for `.pgt` files and `pgt.mod`, plus diagnostics, completion and go to definition through the PGT language server (`pgt lsp`).
 
+## html { } blocks
+
+Inside `html { }` the extension highlights HTML, CSS, JavaScript and the Jinja tags `{{ }}`, `{% %}` and `{# #}`. Typing `!` on an empty line inside the block offers the HTML document skeleton, the same one Emmet inserts in `.html` files.
+
 ## Settings
 
 - `pgt.compilerPath`: path to the `pgt` compiler, default `pgt`.

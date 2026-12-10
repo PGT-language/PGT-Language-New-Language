@@ -1,0 +1,9 @@
+{
+  "scopeName": "jinja.injection.pgt",
+  "injectionSelector": "L:meta.embedded.block.html.pgt meta.tag",
+  "patterns": [
+    { "include": "source.pgt#jinja-expression" },
+    { "include": "source.pgt#jinja-statement" },
+    { "include": "source.pgt#jinja-comment" }
+  ]
+}

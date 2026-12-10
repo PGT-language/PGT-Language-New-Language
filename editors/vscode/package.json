@@ -61,6 +61,13 @@
         "language": "pgt-mod",
         "scopeName": "source.pgt-mod",
         "path": "./syntaxes/pgt-mod.tmLanguage.json"
+      },
+      {
+        "scopeName": "jinja.injection.pgt",
+        "path": "./syntaxes/pgt-html-injection.tmLanguage.json",
+        "injectTo": [
+          "source.pgt"
+        ]
       }
     ],
     "configuration": {
