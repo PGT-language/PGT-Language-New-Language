@@ -1,0 +1,372 @@
+package sqlparser
+
+fn joinStrings(parts []string, sep string) string {
+    var* out = ""
+    for i in 0..len(parts) {
+        if i > 0 {
+            out += sep
+        }
+        out += parts[i]
+    }
+    return out
+}
+
+fn joinExprs(parts []*Expr, sep string) string {
+    var* out = ""
+    for i in 0..len(parts) {
+        if i > 0 {
+            out += sep
+        }
+        out += ExprString(parts[i])
+    }
+    return out
+}
+
+fn quoteSqlString(s string) string {
+    var* out = "'"
+    for i in 0..len(s) {
+        if s[i:i + 1] == "'" {
+            out += "''"
+        } else {
+            out += s[i:i + 1]
+        }
+    }
+    out += "'"
+    return out
+}
+
+fn ExprString(e *Expr) string {
+    if e == nil {
+        return ""
+    }
+    switch e.Kind {
+        case ExNull { return "NULL" }
+        case ExInt { return str(e.Int) }
+        case ExFloat { return str(e.Float) }
+        case ExString { return quoteSqlString(e.Str) }
+        case ExBool {
+            if e.Bool {
+                return "TRUE"
+            }
+            return "FALSE"
+        }
+        case ExColumn {
+            if e.Table != "" {
+                return e.Table + "." + e.Name
+            }
+            return e.Name
+        }
+        case ExStar {
+            if e.Table != "" {
+                return e.Table + ".*"
+            }
+            return "*"
+        }
+        case ExParam {
+            if e.Name == "?" {
+                return "?"
+            }
+            return ":" + e.Name
+        }
+        case ExUnary {
+            var* inner = ExprString(e.Left)
+            if e.Name == "NOT" {
+                return "NOT (" + inner + ")"
+            }
+            return e.Name + "(" + inner + ")"
+        }
+        case ExBinary {
+            return "(" + ExprString(e.Left) + " " + e.Name + " " + ExprString(e.Right) + ")"
+        }
+        case ExCall {
+            var* inner = joinExprs(e.Args, ", ")
+            if e.Distinct {
+                inner = "DISTINCT " + inner
+            }
+            return e.Name + "(" + inner + ")"
+        }
+        case ExIn {
+            var* op = "IN"
+            if e.Neg {
+                op = "NOT IN"
+            }
+            var* inner = ""
+            if e.Sub != nil {
+                inner = StmtString(e.Sub)
+            } else {
+                inner = joinExprs(e.Args, ", ")
+            }
+            return ExprString(e.Left) + " " + op + " (" + inner + ")"
+        }
+        case ExBetween {
+            var* op = "BETWEEN"
+            if e.Neg {
+                op = "NOT BETWEEN"
+            }
+            return ExprString(e.Left) + " " + op + " " + ExprString(e.Right) + " AND " + ExprString(e.Extra)
+        }
+        case ExIsNull {
+            var* op = "IS NULL"
+            if e.Neg {
+                op = "IS NOT NULL"
+            }
+            return ExprString(e.Left) + " " + op
+        }
+        case ExLike {
+            var* op = "LIKE"
+            if e.Neg {
+                op = "NOT LIKE"
+            }
+            return ExprString(e.Left) + " " + op + " " + ExprString(e.Right)
+        }
+        case ExCase {
+            var* out = "CASE "
+            if e.Left != nil {
+                out += ExprString(e.Left) + " "
+            }
+            for i in 0..len(e.Whens) {
+                out += "WHEN " + ExprString(e.Whens[i]) + " THEN " + ExprString(e.Thens[i]) + " "
+            }
+            if e.Els != nil {
+                out += "ELSE " + ExprString(e.Els) + " "
+            }
+            out += "END"
+            return out
+        }
+        case ExCast {
+            return "CAST(" + ExprString(e.Left) + " AS " + e.Str + ")"
+        }
+        case ExExists {
+            return "EXISTS (" + StmtString(e.Sub) + ")"
+        }
+        case ExSubquery {
+            return "(" + StmtString(e.Sub) + ")"
+        }
+    }
+    return ""
+}
+
+fn tableRefString(r *TableRef) string {
+    if r == nil {
+        return ""
+    }
+    var* out = ""
+    if r.Sub != nil {
+        out = "(" + StmtString(r.Sub) + ")"
+    } else {
+        out = r.Name
+    }
+    if r.Alias != "" {
+        out += " AS " + r.Alias
+    }
+    return out
+}
+
+fn itemsString(items []SelectItem) string {
+    var* out = ""
+    for i in 0..len(items) {
+        if i > 0 {
+            out += ", "
+        }
+        out += ExprString(items[i].Expr)
+        if items[i].Alias != "" {
+            out += " AS " + items[i].Alias
+        }
+    }
+    return out
+}
+
+fn orderString(items []OrderItem) string {
+    var* out = ""
+    for i in 0..len(items) {
+        if i > 0 {
+            out += ", "
+        }
+        out += ExprString(items[i].Expr)
+        if items[i].Desc {
+            out += " DESC"
+        }
+        if items[i].HasNulls {
+            if items[i].NullsFirst {
+                out += " NULLS FIRST"
+            } else {
+                out += " NULLS LAST"
+            }
+        }
+    }
+    return out
+}
+
+fn StmtString(st *Stmt) string {
+    if st == nil {
+        return ""
+    }
+    if st.Op != "" {
+        return StmtString(st.Select) + " " + st.Op + " " + StmtString(st.Right)
+    }
+    switch st.Kind {
+        case StSelect {
+            var* out = "SELECT "
+            if st.Distinct {
+                out += "DISTINCT "
+            }
+            out += itemsString(st.Items)
+            if st.From != nil {
+                out += " FROM " + tableRefString(st.From)
+            }
+            for j in st.Joins {
+                out += " " + JoinKindName(j.Kind) + " " + tableRefString(&j.Table)
+                if j.On != nil {
+                    out += " ON " + ExprString(j.On)
+                }
+                if len(j.Using) > 0 {
+                    out += " USING (" + joinStrings(j.Using, ", ") + ")"
+                }
+            }
+            if st.Where != nil {
+                out += " WHERE " + ExprString(st.Where)
+            }
+            if len(st.GroupBy) > 0 {
+                out += " GROUP BY " + joinExprs(st.GroupBy, ", ")
+            }
+            if st.Having != nil {
+                out += " HAVING " + ExprString(st.Having)
+            }
+            if len(st.OrderBy) > 0 {
+                out += " ORDER BY " + orderString(st.OrderBy)
+            }
+            if st.Limit != nil {
+                out += " LIMIT " + ExprString(st.Limit)
+            }
+            if st.Offset != nil {
+                out += " OFFSET " + ExprString(st.Offset)
+            }
+            return out
+        }
+        case StInsert {
+            var* out = "INSERT INTO " + st.Table
+            if len(st.InsCols) > 0 {
+                out += " (" + joinStrings(st.InsCols, ", ") + ")"
+            }
+            if st.Select != nil {
+                out += " " + StmtString(st.Select)
+            } else if len(st.Values) > 0 {
+                out += " VALUES "
+                for i in 0..len(st.Values) {
+                    if i > 0 {
+                        out += ", "
+                    }
+                    out += "(" + joinExprs(st.Values[i], ", ") + ")"
+                }
+            }
+            if len(st.Items) > 0 {
+                out += " RETURNING " + itemsString(st.Items)
+            }
+            return out
+        }
+        case StUpdate {
+            var* out = "UPDATE " + st.Table
+            if st.Alias != "" {
+                out += " AS " + st.Alias
+            }
+            if st.From != nil {
+                out += " FROM " + tableRefString(st.From)
+            }
+            out += " SET "
+            for i in 0..len(st.Sets) {
+                if i > 0 {
+                    out += ", "
+                }
+                out += st.Sets[i].Col + " = " + ExprString(st.Sets[i].Expr)
+            }
+            if st.Where != nil {
+                out += " WHERE " + ExprString(st.Where)
+            }
+            if len(st.Items) > 0 {
+                out += " RETURNING " + itemsString(st.Items)
+            }
+            return out
+        }
+        case StDelete {
+            var* out = "DELETE FROM " + st.Table
+            if st.Alias != "" {
+                out += " AS " + st.Alias
+            }
+            if st.Where != nil {
+                out += " WHERE " + ExprString(st.Where)
+            }
+            if len(st.Items) > 0 {
+                out += " RETURNING " + itemsString(st.Items)
+            }
+            return out
+        }
+        case StCreateTable {
+            var* out = "CREATE TABLE "
+            if st.IfNotExists {
+                out += "IF NOT EXISTS "
+            }
+            out += st.Table
+            if st.Select != nil {
+                out += " AS " + StmtString(st.Select)
+                return out
+            }
+            out += " ("
+            for i in 0..len(st.Defs) {
+                if i > 0 {
+                    out += ", "
+                }
+                var* d = st.Defs[i]
+                out += d.Name + " " + d.Type
+                if d.PrimaryKey {
+                    out += " PRIMARY KEY"
+                }
+                if d.NotNull {
+                    out += " NOT NULL"
+                }
+                if d.Unique {
+                    out += " UNIQUE"
+                }
+                if d.AutoInc {
+                    out += " AUTO_INCREMENT"
+                }
+                if d.HasDefault {
+                    out += " DEFAULT " + ExprString(d.Default)
+                }
+                if d.Check != nil {
+                    out += " CHECK (" + ExprString(d.Check) + ")"
+                }
+            }
+            out += ")"
+            return out
+        }
+        case StDropTable {
+            var* out = "DROP TABLE "
+            if st.IfExists {
+                out += "IF EXISTS "
+            }
+            out += joinStrings(st.Names, ", ")
+            return out
+        }
+        case StCreateIndex {
+            var* out = "CREATE "
+            if st.Distinct {
+                out += "UNIQUE "
+            }
+            out += "INDEX "
+            if st.IfNotExists {
+                out += "IF NOT EXISTS "
+            }
+            out += st.Alias + " ON " + st.Table + " (" + joinStrings(st.Names, ", ") + ")"
+            return out
+        }
+        case StDropIndex {
+            var* out = "DROP INDEX "
+            if st.IfExists {
+                out += "IF EXISTS "
+            }
+            out += joinStrings(st.Names, ", ")
+            return out
+        }
+    }
+    return ""
+}
