@@ -1,0 +1,66 @@
+package orm
+
+#use "strings"
+
+fn snake(name string) string {
+    var* cs = chars(name)
+    var* out = ""
+    for i in 0..len(cs) {
+        var* c = cs[i]
+        if strings.IsUpper(c) {
+            if i > 0 {
+                var* prev = cs[i - 1]
+                var* nextLower = i + 1 < len(cs) && strings.IsLower(cs[i + 1])
+                if strings.IsLower(prev) || strings.IsDigit(prev) || (strings.IsUpper(prev) && nextLower) {
+                    out += "_"
+                }
+            }
+            out += string(strings.ToLower(c))
+        } else {
+            out += string(c)
+        }
+    }
+    return out
+}
+
+fn isVowel(c char) bool {
+    return strings.IndexChar("aeiou", c) >= 0
+}
+
+fn plural(s string) string {
+    var* n = len(s)
+    if n == 0 {
+        return s
+    }
+    if endsWith(s, "s") || endsWith(s, "x") || endsWith(s, "z") || endsWith(s, "ch") || endsWith(s, "sh") {
+        return s + "es"
+    }
+    if endsWith(s, "y") && n > 1 && !isVowel(chars(s)[n - 2]) {
+        return substr(s, 0, n - 1) + "ies"
+    }
+    return s + "s"
+}
+
+fn baseName(name string) string {
+    var* at = strings.LastIndex(name, ".")
+    if at >= 0 {
+        return substr(name, at + 1, len(name) - at - 1)
+    }
+    return name
+}
+
+fn tableFor(structName string) string {
+    return plural(snake(baseName(structName)))
+}
+
+fn quote(name string) string {
+    return "\"" + name + "\""
+}
+
+fn ColumnName(field string) string {
+    return snake(field)
+}
+
+fn TableNameFor(structName string) string {
+    return tableFor(structName)
+}

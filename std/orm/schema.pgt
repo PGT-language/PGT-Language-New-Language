@@ -1,0 +1,434 @@
+package orm
+
+#use (
+    "reflect"
+    "strings"
+)
+
+const relBelongsTo = 1
+const relHasOne = 2
+const relHasMany = 3
+
+interface Tabler {
+    TableName() string
+}
+
+struct Field {
+    Name string
+    Col string
+    Idx int
+    Off int64
+    Type *reflect.Type
+    Kind int
+    SQLType string
+    PK bool
+    Auto bool
+    NotNull bool
+    Unique bool
+    Size int
+    Default string
+    HasDefault bool
+    IsBytes bool
+    Created bool
+    Updated bool
+    Deleted bool
+}
+
+struct Relation {
+    Name string
+    Idx int
+    Off int64
+    Type *reflect.Type
+    Target *reflect.Type
+    Many bool
+    PtrElems bool
+    IsPtr bool
+    FKTag string
+    RefTag string
+    OnDelete string
+    OnUpdate string
+    Resolved bool
+    Kind int
+    FK *Field
+    Ref *Field
+    Err string
+}
+
+struct IndexDef {
+    Name string
+    Unique bool
+    Cols []string
+}
+
+struct Schema {
+    Name string
+    Table string
+    Type *reflect.Type
+    Fields []*Field
+    Rels []*Relation
+    PK *Field
+    Indexes []*IndexDef
+    Created *Field
+    Updated *Field
+    Deleted *Field
+}
+
+var* schemas = make(map[string]*Schema)
+var* ptrTypes = make(map[string]*reflect.Type)
+
+fn registerPtr(t *reflect.Type) {
+    if t != nil && t.Kind == reflect.KindPointer && t.Elem.Kind == reflect.KindStruct {
+        ptrTypes[t.Elem.Name] = t
+    }
+}
+
+fn isIntKind(k int) bool {
+    return k == reflect.KindInt || k == reflect.KindInt64 || k == reflect.KindUint64 || k == reflect.KindByte || k == reflect.KindChar
+}
+
+fn fieldClass(t *reflect.Type) int {
+    switch t.Kind {
+        case reflect.KindInt, reflect.KindInt64, reflect.KindUint64, reflect.KindByte, reflect.KindChar, reflect.KindBool, reflect.KindFloat, reflect.KindString {
+            return 1
+        }
+        case reflect.KindArray {
+            if t.Elem.Kind == reflect.KindByte {
+                return 1
+            }
+            if t.Elem.Kind == reflect.KindStruct {
+                return 2
+            }
+            if t.Elem.Kind == reflect.KindPointer && t.Elem.Elem.Kind == reflect.KindStruct {
+                return 2
+            }
+        }
+        case reflect.KindPointer {
+            if t.Elem.Kind == reflect.KindStruct {
+                return 2
+            }
+        }
+        case reflect.KindStruct {
+            return 2
+        }
+    }
+    return 0
+}
+
+fn sqlTypeOf(f *Field) string {
+    switch f.Kind {
+        case reflect.KindBool, reflect.KindInt, reflect.KindInt64, reflect.KindUint64, reflect.KindByte, reflect.KindChar {
+            return "INTEGER"
+        }
+        case reflect.KindFloat {
+            return "REAL"
+        }
+        case reflect.KindString {
+            if f.Size > 0 {
+                return "VARCHAR(" + f.Size + ")"
+            }
+            return "TEXT"
+        }
+    }
+    return "BLOB"
+}
+
+fn optKey(opt string) string {
+    var* at = indexOf(opt, ":")
+    var* key = opt
+    if at >= 0 {
+        key = substr(opt, 0, at)
+    }
+    return lower(strings.TrimSpace(key))
+}
+
+fn optValue(opt string) string {
+    var* at = indexOf(opt, ":")
+    if at < 0 {
+        return ""
+    }
+    return strings.TrimSpace(substr(opt, at + 1, len(opt) - at - 1))
+}
+
+fn addIndex(s *Schema, name string, unique bool, col string) {
+    for ix in s.Indexes {
+        if ix.Name == name {
+            ix.Cols = append(ix.Cols, col)
+            if unique {
+                ix.Unique = true
+            }
+            return
+        }
+    }
+    s.Indexes = append(s.Indexes, &IndexDef{Name: name, Unique: unique, Cols: [col]})
+}
+
+fn newSchema(t *reflect.Type) *Schema {
+    var* s = &Schema{Name: baseName(t.Name), Type: t}
+    s.Table = tableFor(t.Name)
+    var* box = reflect.New(t)
+    var* tb, ok = reflect.Load(t, box).(Tabler)
+    if ok {
+        s.Table = tb.TableName()
+    } else {
+        var* pt = ptrTypes[t.Name]
+        if pt != nil {
+            var* tp, pok = reflect.PointerTo(pt, box).(Tabler)
+            if pok {
+                s.Table = tp.TableName()
+            }
+        }
+    }
+    var* explicitPK = false
+    for i in 0..t.NumField {
+        var* fname = reflect.FieldNameAt(t, i)
+        var* ft = reflect.FieldTypeAt(t, i)
+        var* tag = reflect.TagGet(reflect.FieldTagAt(t, i), "orm")
+        var* opts = strings.Split(tag, ";")
+        var* ignore = false
+        for o in opts {
+            if strings.TrimSpace(o) == "-" {
+                ignore = true
+            }
+        }
+        var* cls = fieldClass(ft)
+        if ignore || cls == 0 || len(fname) == 0 || fname[0] < 'A' || fname[0] > 'Z' {
+            continue
+        }
+        if cls == 2 {
+            registerPtr(ft)
+            var* r = &Relation{Name: fname, Idx: i, Off: reflect.FieldOffset(t, i), Type: ft}
+            if ft.Kind == reflect.KindArray {
+                r.Many = true
+                if ft.Elem.Kind == reflect.KindPointer {
+                    r.PtrElems = true
+                    registerPtr(ft.Elem)
+                    r.Target = ft.Elem.Elem
+                } else {
+                    r.Target = ft.Elem
+                }
+            } else if ft.Kind == reflect.KindPointer {
+                r.IsPtr = true
+                r.Target = ft.Elem
+            } else {
+                r.Target = ft
+            }
+            for o in opts {
+                var* k = optKey(o)
+                var* v = optValue(o)
+                if k == "foreignkey" {
+                    r.FKTag = v
+                } else if k == "references" {
+                    r.RefTag = v
+                } else if k == "constraint" {
+                    for part in strings.Split(v, ",") {
+                        var* pk = optKey(strings.TrimSpace(part))
+                        var* pv = optValue(strings.TrimSpace(part))
+                        if pk == "ondelete" {
+                            r.OnDelete = pv
+                        } else if pk == "onupdate" {
+                            r.OnUpdate = pv
+                        }
+                    }
+                }
+            }
+            s.Rels = append(s.Rels, r)
+            continue
+        }
+        var* f = &Field{Name: fname, Col: snake(fname), Idx: i, Off: reflect.FieldOffset(t, i), Type: ft, Kind: ft.Kind}
+        f.IsBytes = ft.Kind == reflect.KindArray
+        var* autoOff = false
+        var* idxNames []string = []
+        var* idxUnique []bool = []
+        for o in opts {
+            var* k = optKey(o)
+            var* v = optValue(o)
+            switch k {
+                case "primarykey" { f.PK = true }
+                case "autoincrement" {
+                    if lower(v) == "false" {
+                        autoOff = true
+                    } else {
+                        f.Auto = true
+                    }
+                }
+                case "column" { f.Col = v }
+                case "type" { f.SQLType = v }
+                case "size" { f.Size = parseInt(v) }
+                case "not null", "notnull" { f.NotNull = true }
+                case "unique" { f.Unique = true }
+                case "default" {
+                    f.Default = v
+                    f.HasDefault = true
+                }
+                case "index" {
+                    idxNames = append(idxNames, v)
+                    idxUnique = append(idxUnique, false)
+                }
+                case "uniqueindex" {
+                    idxNames = append(idxNames, v)
+                    idxUnique = append(idxUnique, true)
+                }
+            }
+        }
+        if f.PK {
+            explicitPK = true
+        }
+        if f.PK && isIntKind(f.Kind) && !autoOff {
+            f.Auto = true
+        }
+        if autoOff {
+            f.Auto = false
+        }
+        if fname == "CreatedAt" && isIntKind(f.Kind) {
+            f.Created = true
+        }
+        if fname == "UpdatedAt" && isIntKind(f.Kind) {
+            f.Updated = true
+        }
+        if fname == "DeletedAt" && isIntKind(f.Kind) {
+            f.Deleted = true
+            f.NotNull = true
+            if !f.HasDefault {
+                f.Default = "0"
+                f.HasDefault = true
+            }
+        }
+        if f.SQLType == "" {
+            f.SQLType = sqlTypeOf(f)
+        }
+        s.Fields = append(s.Fields, f)
+        for j in 0..len(idxNames) {
+            var* name = idxNames[j]
+            if name == "" {
+                name = "idx_" + s.Table + "_" + f.Col
+            }
+            addIndex(s, name, idxUnique[j], f.Col)
+        }
+    }
+    if !explicitPK {
+        for f in s.Fields {
+            if f.Name == "ID" && (f.Kind == reflect.KindInt || f.Kind == reflect.KindInt64 || f.Kind == reflect.KindUint64) {
+                f.PK = true
+                f.Auto = true
+                break
+            }
+        }
+    }
+    for f in s.Fields {
+        if f.PK && s.PK == nil {
+            s.PK = f
+        }
+        if f.Created {
+            s.Created = f
+        }
+        if f.Updated {
+            s.Updated = f
+        }
+        if f.Deleted {
+            s.Deleted = f
+        }
+    }
+    return s
+}
+
+fn schemaOfType(t *reflect.Type) *Schema {
+    var* s = schemas[t.Name]
+    if s != nil {
+        return s
+    }
+    s = newSchema(t)
+    schemas[t.Name] = s
+    return s
+}
+
+fn (s *Schema) byName(name string) *Field {
+    for f in s.Fields {
+        if f.Col == name || f.Name == name {
+            return f
+        }
+    }
+    var* l = lower(name)
+    for f in s.Fields {
+        if lower(f.Name) == l || lower(f.Col) == l {
+            return f
+        }
+    }
+    return nil
+}
+
+fn (s *Schema) rel(name string) *Relation {
+    for r in s.Rels {
+        if r.Name == name {
+            return r
+        }
+    }
+    return nil
+}
+
+fn (s *Schema) resolve(r *Relation) string {
+    if r.Resolved {
+        return r.Err
+    }
+    r.Resolved = true
+    var* target = schemaOfType(r.Target)
+    if r.Many {
+        r.Kind = relHasMany
+    } else {
+        var* fkName = r.FKTag
+        if fkName == "" {
+            fkName = r.Name + "ID"
+        }
+        if s.byName(fkName) != nil && (r.FKTag != "" || target.byName(s.Name + "ID") == nil) {
+            r.Kind = relBelongsTo
+        } else {
+            r.Kind = relHasOne
+        }
+    }
+    if r.Kind == relBelongsTo {
+        var* fkName = r.FKTag
+        if fkName == "" {
+            fkName = r.Name + "ID"
+        }
+        r.FK = s.byName(fkName)
+        if r.RefTag != "" {
+            r.Ref = target.byName(r.RefTag)
+        } else {
+            r.Ref = target.PK
+        }
+    } else {
+        var* fkName = r.FKTag
+        if fkName == "" {
+            fkName = s.Name + "ID"
+        }
+        r.FK = target.byName(fkName)
+        if r.RefTag != "" {
+            r.Ref = s.byName(r.RefTag)
+        } else {
+            r.Ref = s.PK
+        }
+    }
+    if r.FK == nil || r.Ref == nil {
+        r.Err = "orm: cannot resolve relation " + s.Name + "." + r.Name
+    }
+    return r.Err
+}
+
+fn TableOf(model any) string {
+    var* tg = parseTarget(model)
+    if tg.schema == nil {
+        return ""
+    }
+    return tg.schema.Table
+}
+
+fn Columns(model any) []string {
+    var* out []string = []
+    var* tg = parseTarget(model)
+    if tg.schema == nil {
+        return out
+    }
+    for f in tg.schema.Fields {
+        out = append(out, f.Col)
+    }
+    return out
+}
