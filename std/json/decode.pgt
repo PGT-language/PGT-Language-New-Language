@@ -105,7 +105,11 @@ fn (d *decoder) assign(v *Value, t *reflect.Type, p *byte, where string, quoted 
     var* k = t.Kind
     if v.kind == Null {
         if k == reflect.KindPointer || k == reflect.KindMap {
+            var* old = unsafe.LoadPtr(p)
             unsafe.StorePtr(p, nil)
+            if old != nil {
+                pgt_release(old)
+            }
         } else if k == reflect.KindAny || k == reflect.KindIface {
             *pgt_i_cast_anyslot(p) = nil
         } else if k == reflect.KindArray {
@@ -183,8 +187,9 @@ fn (d *decoder) assign(v *Value, t *reflect.Type, p *byte, where string, quoted 
         d.assign(v, t.Elem, fresh, where, false)
         if d.err == "" {
             unsafe.StorePtr(p, fresh)
+        } else {
+            pgt_release(fresh)
         }
-        pgt_release(fresh)
     } else if k == reflect.KindStruct {
         d.assignStruct(v, t, p, where)
     } else if k == reflect.KindMap {
@@ -286,7 +291,6 @@ fn (d *decoder) assignMap(v *Value, t *reflect.Type, p *byte, where string) {
     if m == nil {
         m = maps.New(reflect.Desc(reflect.TypeOf("")), reflect.Desc(t.Elem), mapDropFn())
         unsafe.StorePtr(p, m)
-        pgt_release(m)
     }
     for i in 0..len(v.keys) {
         var* slot = reflect.New(t.Elem)
