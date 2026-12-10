@@ -733,38 +733,6 @@ for e in html.Check("<div><span>x</div></b>") {
 
 `Check` сообщает: `unclosed element <x>` (кроме элементов с необязательным закрывающим тегом: `html head body p li dt dd tr td th option thead tbody tfoot colgroup`), `stray end tag </x>`, `end tag for void element </x>`, `unterminated comment`, `unterminated tag`, `duplicate attribute 'x'`.
 
-## sqlparser
-
-Парсер SQL на чистом PGT (`std/sqlparser`): лексер, дерево разбора (AST) и рекурсивный разбор запросов. Подключается как `#use "sqlparser"`. Ошибки возвращаются строкой вида `строка:столбец: сообщение`, пустая строка означает успех.
-
-```pgt
-#use (
-    "sqlparser"
-    "fmt"
-)
-
-var* st, err = sqlparser.Parse("SELECT id, name FROM users WHERE age >= 18 ORDER BY name LIMIT 10")
-if err != "" {
-    fmt.Println(err)
-    return
-}
-fmt.Println(sqlparser.StmtString(st))   // SELECT id, name FROM users WHERE (age >= 18) ORDER BY name LIMIT 10
-```
-
-| Функция | Описание |
-|---|---|
-| `Tokenize(src string) ([]Token, string)` | Разбор текста на токены: идентификаторы (в том числе `"..."` и `` `...` ``), числа (целые, дробные, `0x...`, экспонента), строки `'...'` с удвоением кавычки, параметры `?`, `:name`, `$1`, `@name`, комментарии `--` и `/* */` |
-| `Parse(src string) (*Stmt, string)` | Один оператор (необязательный завершающий `;`) |
-| `ParseAll(src string) ([]*Stmt, string)` | Все операторы текста через `;` |
-| `ExprString(e *Expr) string`, `StmtString(s *Stmt) string` | Запись дерева обратно в нормализованный SQL |
-| `KindName(k int) string`, `StmtKindName(k int) string`, `JoinKindName(k int) string` | Имена видов токенов, операторов и соединений |
-
-Поддерживается: `SELECT` (`DISTINCT`, производные таблицы, соединения `JOIN`/`LEFT`/`RIGHT`/`FULL`/`CROSS` с `ON` и `USING`, запятая как cross join, `WHERE`, `GROUP BY`, `HAVING`, `ORDER BY ... ASC/DESC ... NULLS FIRST/LAST`, `LIMIT`/`OFFSET` и `FETCH FIRST`, составные `UNION`/`UNION ALL`/`INTERSECT`/`EXCEPT`, `WITH`); `INSERT ... VALUES` (несколько строк, `DEFAULT` в строке), `INSERT ... SELECT`, `DEFAULT VALUES`, `ON CONFLICT` пропускается, `RETURNING`; `UPDATE ... SET ... FROM ... WHERE ... RETURNING`; `DELETE ... USING ... WHERE ... RETURNING`; `CREATE TABLE [IF NOT EXISTS]` с ограничениями столбцов (`NOT NULL`, `PRIMARY KEY`, `UNIQUE`, `AUTO_INCREMENT`/`AUTOINCREMENT`, `DEFAULT`, `CHECK`, `REFERENCES`, `COLLATE`), табличными `PRIMARY KEY`/`UNIQUE`/`CHECK`, `CREATE TABLE ... AS SELECT`; `CREATE [UNIQUE] INDEX`; `DROP TABLE`/`DROP INDEX` (`IF EXISTS`, `CASCADE`, `RESTRICT`).
-
-Выражения: литералы (`NULL`, `TRUE`, `FALSE`, целые, дробные, строки), столбцы (`t.col`, `t.*`), параметры, унарные `-`, `+`, `~`, `NOT`, бинарные арифметические, сравнения, `||`, `AND`, `OR`, `IS [NOT] NULL`, `[NOT] IN` (список и подзапрос), `[NOT] BETWEEN`, `[NOT] LIKE ... ESCAPE`, `CASE ... WHEN ... THEN ... ELSE ... END`, `CAST(x AS тип)` и `x::тип`, вызовы функций (в том числе `COUNT(*)`, `COUNT(DISTINCT x)`), `EXISTS (подзапрос)` и скалярные подзапросы.
-
-Ограничения: тела CTE из `WITH` разбираются, но в AST не хранятся; `OVER (...)` у оконных функций разбирается и отбрасывается; табличный `CHECK` разбирается и не хранится (столбцовый `CHECK` хранится в `ColumnDef.Check`); `CREATE DATABASE`/`VIEW`/`TRIGGER` возвращают ошибку; специальные формы `TRIM`/`EXTRACT` не разбираются.
-
 ## sql
 
 Общий доступ к базам данных, как `database/sql` в Go (`std/sql`, несколько файлов). Подключается как `#use "sql"`, сам по себе работает только вместе с драйвером (например, `std/sqlite`). Ошибки возвращаются строкой: `""` — успех. Соединение одно, без пула.
