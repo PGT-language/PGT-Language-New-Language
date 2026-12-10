@@ -39,6 +39,8 @@ namespace pgt
             return "'c'";
         case Tok::KwHtml:
             return "'html'";
+        case Tok::KwSql:
+            return "'sql'";
         case Tok::KwLink:
             return "'#link'";
         case Tok::KwReturn:
@@ -201,6 +203,8 @@ namespace pgt
             return "KwC";
         case Tok::KwHtml:
             return "KwHtml";
+        case Tok::KwSql:
+            return "KwSql";
         case Tok::KwLink:
             return "KwLink";
         case Tok::KwReturn:
@@ -641,6 +645,66 @@ namespace pgt
         return t;
     }
 
+    Token Lexer::lexSqlBody(int line, int col)
+    {
+        size_t start = pos_;
+        while (true)
+        {
+            if (atEnd())
+                throw CompileError("unterminated sql block", line, col);
+            int cl = line_, cc = col_;
+            char c = advance();
+            if (c == '}')
+                break;
+            if (c == '\'' || c == '"' || c == '`')
+            {
+                while (true)
+                {
+                    if (atEnd())
+                        throw CompileError("unterminated sql block", line, col);
+                    char d = advance();
+                    if (d == c)
+                    {
+                        if (peek() == c)
+                            advance();
+                        else
+                            break;
+                    }
+                }
+            }
+            else if (c == '-' && peek() == '-')
+            {
+                while (!atEnd() && peek() != '\n')
+                    advance();
+            }
+            else if (c == '/' && peek() == '*')
+            {
+                advance();
+                while (!atEnd() && !(peek() == '*' && peek(1) == '/'))
+                    advance();
+                if (atEnd())
+                    throw CompileError("unterminated sql block", line, col);
+                advance();
+                advance();
+            }
+            else if (c == '{')
+            {
+                char n0 = peek();
+                if (!std::isalpha(static_cast<unsigned char>(n0)) && n0 != '_')
+                    throw CompileError("invalid placeholder in sql block: expected {name}", cl, cc);
+                advance();
+                while (!atEnd() && (std::isalnum(static_cast<unsigned char>(peek())) || peek() == '_'))
+                    advance();
+                if (atEnd() || peek() != '}')
+                    throw CompileError("invalid placeholder in sql block: expected {name}", cl, cc);
+                advance();
+            }
+        }
+        Token t = make(Tok::KwSql, src_.substr(start, pos_ - 1 - start), line, col);
+        t.endLine = line_;
+        return t;
+    }
+
     void scanC(const std::string &text, const std::function<void(size_t, size_t)> &onBrace)
     {
         size_t i = 0, n = text.size();
@@ -729,6 +793,230 @@ namespace pgt
         return names;
     }
 
+    static bool sqlIsIdentStart(char c)
+    {
+        return std::isalpha(static_cast<unsigned char>(c)) || c == '_';
+    }
+
+    static size_t sqlSkipQuoted(const std::string &text, size_t i)
+    {
+        char q = text[i];
+        ++i;
+        while (i < text.size())
+        {
+            if (text[i] == q)
+            {
+                if (i + 1 < text.size() && text[i + 1] == q)
+                {
+                    i += 2;
+                    continue;
+                }
+                return i + 1;
+            }
+            ++i;
+        }
+        return std::string::npos;
+    }
+
+    static void scanSql(const std::string &text, const std::function<void(size_t, size_t)> &onPlaceholder)
+    {
+        size_t i = 0, n = text.size();
+        while (i < n)
+        {
+            char c = text[i];
+            if (c == '\'' || c == '"' || c == '`')
+            {
+                size_t j = sqlSkipQuoted(text, i);
+                i = j == std::string::npos ? n : j;
+            }
+            else if (c == '-' && i + 1 < n && text[i + 1] == '-')
+            {
+                while (i < n && text[i] != '\n')
+                    ++i;
+            }
+            else if (c == '/' && i + 1 < n && text[i + 1] == '*')
+            {
+                i += 2;
+                while (i + 1 < n && !(text[i] == '*' && text[i + 1] == '/'))
+                    ++i;
+                i = i + 1 < n ? i + 2 : n;
+            }
+            else if (c == '{' && i + 1 < n && sqlIsIdentStart(text[i + 1]))
+            {
+                size_t p = i + 1;
+                while (p < n && (std::isalnum(static_cast<unsigned char>(text[p])) || text[p] == '_'))
+                    ++p;
+                if (p < n && text[p] == '}')
+                {
+                    onPlaceholder(i, p);
+                    i = p + 1;
+                }
+                else
+                    ++i;
+            }
+            else
+                ++i;
+        }
+    }
+
+    std::string sqlTransform(const std::string &text, std::vector<std::string> &params)
+    {
+        std::string out;
+        size_t last = 0;
+        scanSql(text, [&](size_t b, size_t e) {
+            std::string name = text.substr(b + 1, e - b - 1);
+            out += text.substr(last, b - last);
+            if (name == "db")
+                out += " ";
+            else
+            {
+                out += "?";
+                params.push_back(name);
+            }
+            last = e + 1;
+        });
+        out += text.substr(last);
+        return out;
+    }
+
+    std::string sqlFirstKeyword(const std::string &text)
+    {
+        size_t i = 0, n = text.size();
+        while (i < n)
+        {
+            char c = text[i];
+            if (c == ' ' || c == '\t' || c == '\r' || c == '\n')
+                ++i;
+            else if (c == '-' && i + 1 < n && text[i + 1] == '-')
+            {
+                while (i < n && text[i] != '\n')
+                    ++i;
+            }
+            else if (c == '/' && i + 1 < n && text[i + 1] == '*')
+            {
+                i += 2;
+                while (i + 1 < n && !(text[i] == '*' && text[i + 1] == '/'))
+                    ++i;
+                i = i + 1 < n ? i + 2 : n;
+            }
+            else
+                break;
+        }
+        std::string word;
+        while (i < n && (std::isalnum(static_cast<unsigned char>(text[i])) || text[i] == '_'))
+        {
+            word += static_cast<char>(std::toupper(static_cast<unsigned char>(text[i])));
+            ++i;
+        }
+        return word;
+    }
+
+    void sqlValidate(const std::string &text, int baseLine, int baseCol)
+    {
+        auto posAt = [&](size_t idx, int &line, int &col) {
+            line = baseLine;
+            col = baseCol;
+            for (size_t j = 0; j < idx && j < text.size(); ++j)
+            {
+                if (text[j] == '\n')
+                {
+                    ++line;
+                    col = 1;
+                }
+                else
+                    ++col;
+            }
+        };
+        size_t i = 0, n = text.size();
+        int depth = 0;
+        while (i < n)
+        {
+            char c = text[i];
+            if (c == '\'' || c == '"' || c == '`')
+            {
+                size_t j = sqlSkipQuoted(text, i);
+                if (j == std::string::npos)
+                {
+                    int l, cc;
+                    posAt(i, l, cc);
+                    throw CompileError("unterminated string in sql block", l, cc);
+                }
+                i = j;
+            }
+            else if (c == '-' && i + 1 < n && text[i + 1] == '-')
+            {
+                while (i < n && text[i] != '\n')
+                    ++i;
+            }
+            else if (c == '/' && i + 1 < n && text[i + 1] == '*')
+            {
+                size_t start = i;
+                i += 2;
+                while (i + 1 < n && !(text[i] == '*' && text[i + 1] == '/'))
+                    ++i;
+                if (i + 1 >= n)
+                {
+                    int l, cc;
+                    posAt(start, l, cc);
+                    throw CompileError("unterminated comment in sql block", l, cc);
+                }
+                i += 2;
+            }
+            else if (c == '(')
+            {
+                ++depth;
+                ++i;
+            }
+            else if (c == ')')
+            {
+                int l, cc;
+                posAt(i, l, cc);
+                if (--depth < 0)
+                    throw CompileError("unbalanced parentheses in sql block", l, cc);
+                ++i;
+            }
+            else if (c == ';' && depth == 0)
+            {
+                size_t j = i + 1;
+                while (j < n)
+                {
+                    char d = text[j];
+                    if (d == ' ' || d == '\t' || d == '\r' || d == '\n' || d == ';')
+                        ++j;
+                    else if (d == '-' && j + 1 < n && text[j + 1] == '-')
+                    {
+                        while (j < n && text[j] != '\n')
+                            ++j;
+                    }
+                    else if (d == '/' && j + 1 < n && text[j + 1] == '*')
+                    {
+                        j += 2;
+                        while (j + 1 < n && !(text[j] == '*' && text[j + 1] == '/'))
+                            ++j;
+                        j = j + 1 < n ? j + 2 : n;
+                    }
+                    else
+                        break;
+                }
+                if (j < n)
+                {
+                    int l, cc;
+                    posAt(i, l, cc);
+                    throw CompileError("sql block must contain a single statement", l, cc);
+                }
+                i = j;
+            }
+            else
+                ++i;
+        }
+        if (depth != 0)
+        {
+            int l, cc;
+            posAt(n, l, cc);
+            throw CompileError("unbalanced parentheses in sql block", l, cc);
+        }
+    }
+
     int Lexer::hexEscape(int line, int col)
     {
         int value = 0;
@@ -812,6 +1100,7 @@ namespace pgt
                 case Tok::MinusMinus:
                 case Tok::KwAsm:
                 case Tok::KwC:
+                case Tok::KwSql:
                     break;
                 default:
                     stmtStart = false;
@@ -836,6 +1125,18 @@ namespace pgt
                 while (pos_ <= p)
                     advance();
                 return lexAsmBody(line, col);
+            }
+        }
+        if (word == "sql")
+        {
+            size_t p = pos_;
+            while (p < src_.size() && (src_[p] == ' ' || src_[p] == '\t'))
+                ++p;
+            if (p < src_.size() && src_[p] == '{')
+            {
+                while (pos_ <= p)
+                    advance();
+                return lexSqlBody(line, col);
             }
         }
         static const std::pair<const char *, Tok> more[] = {
