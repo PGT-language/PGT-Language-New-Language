@@ -1,0 +1,107 @@
+users categories boxes custom_named
+[id lbl http_code user_id]
+[id name email age score active avatar created_at updated_at]
+user_id created_at http_code id
+persons days buses order_items
+migrate: 
+migrate again: 
+boxes|CREATE TABLE "boxes" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "lbl" VARCHAR(10) DEFAULT 'none', "http_code" INTEGER, "user_id" INTEGER)|
+categories|CREATE TABLE "categories" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "title" TEXT)|
+custom_named|CREATE TABLE "custom_named" ("code" TEXT PRIMARY KEY, "n" INTEGER)|
+legacies|CREATE TABLE legacies (id INTEGER PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL DEFAULT '', "tag" TEXT, "rank" INTEGER DEFAULT 7)|
+sqlite_sequence|CREATE TABLE sqlite_sequence(name,seq)|
+users|CREATE TABLE "users" ("id" INTEGER PRIMARY KEY AUTOINCREMENT, "name" TEXT NOT NULL, "email" VARCHAR(255), "age" INTEGER, "score" REAL, "active" INTEGER, "avatar" BLOB, "created_at" INTEGER, "updated_at" INTEGER)|
+idx_cat_title|categories|CREATE INDEX "idx_cat_title" ON "categories" ("title")|
+idx_legacies_name|legacies|CREATE INDEX "idx_legacies_name" ON "legacies" ("name")|
+idx_rank_tag,unique|legacies|CREATE INDEX "idx_rank_tag,unique" ON "legacies" ("rank")|
+idx_users_email|users|CREATE UNIQUE INDEX "idx_users_email" ON "users" ("email")|
+uni_legacies_tag|legacies|CREATE UNIQUE INDEX "uni_legacies_tag" ON "legacies" ("tag")|
+0|id|INTEGER|0|<nil>|1|
+1|lbl|VARCHAR(10)|0|'none'|0|
+2|http_code|INTEGER|0|<nil>|0|
+3|user_id|INTEGER|0|<nil>|0|
+0|id|INTEGER|0|<nil>|1|
+1|name|TEXT|1|''|0|
+2|tag|TEXT|0|<nil>|0|
+3|rank|INTEGER|0|7|0|
+migrate legacy: 
+0|id|INTEGER|0|<nil>|1|
+1|name|TEXT|1|''|0|
+2|tag|TEXT|0|<nil>|0|
+3|rank|INTEGER|0|7|0|
+legacy row: 1 []
+uni_legacies_tag|
+idx_legacies_name|
+idx_rank_tag,unique|
+created: 1 1 true true
+batch: 3 3 4 5
+dup: true
+not null: sqlite: NOT NULL constraint failed: users.name
+first: 1 ann 30 1.5 true 3 3
+last: eve
+take: ann
+by pk: bob
+by cond: cat
+missing: record not found true
+take missing: record not found
+last missing: record not found
+find all: 5 5 true
+find none: 0 true 0
+adults: eve,dan,cat,
+page: eve,cat,
+offset only: dan,eve,
+session: 4 5
+session2: 3 4
+or: ann,bob,
+not: bob,cat,dan,eve,
+not map: 4
+struct cond: dan,
+map cond: cat,
+pk cond: ann,
+in: ann,dan,
+ids: ann,bob,
+ptrs: 2 ann bob
+select: ann 30 true
+count: 5
+count where: 3
+count table: 5
+count distinct: 2
+count group: 2
+pluck: [ann bob cat dan eve]
+pluck int: [25 30 41]
+group having: 1 4
+raw scalar: 4
+raw struct: bob,cat,eve,
+raw string: bob
+raw list: [eve dan cat bob ann]
+join: ann,
+default: none 0
+exec: 1 true
+exec bad: sqlite: near "nothing": syntax error
+bad table: sqlite: no such table: nope
+update: 1 true 31
+after update: 31 true
+update where: 1
+updates map: 1 bobby 32
+updates struct: 1 robert 32 9.5
+after updates: robert 32 9.5
+update table: 1
+missing where: orm: WHERE conditions required
+missing where 2: orm: WHERE conditions required
+global: true 5
+save update: true 1
+after save: anna 34
+save insert: true 6
+save upsert: ghost
+delete: 1 true
+delete pk: 1
+delete where: 1
+delete no where: orm: WHERE conditions required
+delete none: 0 true
+delete conds: 2
+left: 2
+delete all: 2 true
+string pk: a 1
+[orm] SELECT * FROM "counters" WHERE hits > ? ORDER BY id | args: [5]
+[orm] INSERT INTO "counters" ("hits") VALUES (?) | args: [3]
+close: 

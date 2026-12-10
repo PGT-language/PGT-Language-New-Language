@@ -246,9 +246,14 @@ fn main() {
     var* rawNames []string
     db.Raw("SELECT name FROM users ORDER BY id DESC").Scan(&rawNames)
     fmt.Println("raw list: ", rawNames)
+    check("box1", db.Create(&Box{Label: "mine", UserID: ann.ID, HTTPCode: 404}))
+    check("box2", db.Create(&Box{UserID: bob.ID}))
     var* joined []User
-    db.Joins("JOIN boxes ON boxes.user_id = users.id AND boxes.label = ?", "mine").Find(&joined)
-    fmt.Println("join: ", len(joined))
+    db.Joins("JOIN boxes ON boxes.user_id = users.id AND boxes.lbl = ?", "mine").Find(&joined)
+    fmt.Println("join: ", names(joined))
+    var* boxed Box
+    db.Last(&boxed)
+    fmt.Println("default: ", boxed.Label, " ", boxed.HTTPCode)
 
     var* er = db.Exec("UPDATE users SET age = age + ? WHERE name = ?", 1, "bob")
     fmt.Println("exec: ", er.RowsAffected, " ", er.Error == "")
