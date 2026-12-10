@@ -150,14 +150,14 @@ fn (db *DB) loadRelation(sch *Schema, r *Relation, ts *Schema, parents []*byte) 
                 reflect.StoreSlice(slot, r.Target, list)
             }
         } else {
-            var* box *byte = nil
-            if len(list) > 0 {
-                box = list[0]
-            }
             if r.IsPtr {
-                reflect.StorePointer(slot, box)
-            } else if box != nil {
-                assignStruct(slot, r.Target, box)
+                if len(list) > 0 {
+                    reflect.StorePointer(slot, list[0])
+                } else {
+                    reflect.StorePointer(slot, nil)
+                }
+            } else if len(list) > 0 {
+                assignStruct(slot, r.Target, list[0])
             }
         }
     }

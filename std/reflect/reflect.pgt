@@ -384,10 +384,6 @@ fn SliceElem(t *Type, p *byte, i int) *byte {
     return unsafe.Add(unsafe.LoadPtr(p), int64(i) * t.Size)
 }
 
-fn ReleaseSlot(p *byte) {
-    pgt_release(unsafe.LoadPtr(p))
-}
-
 fn StorePointer(p *byte, v *byte) {
     pgt_retain(v)
     pgt_release(unsafe.LoadPtr(p))
@@ -405,7 +401,7 @@ fn StoreSlice(p *byte, elem *Type, items []*byte) {
             unsafe.CallPtr(elem.Retain, dst)
         }
     }
-    pgt_release(unsafe.LoadPtr(p))
+    pgt_release(unsafe.LoadPtr(unsafe.Add(p, 24)))
     unsafe.Copy(p, hdr, arrayHeader)
 }
 
@@ -417,7 +413,7 @@ fn StorePointerSlice(p *byte, items []*byte) {
         pgt_retain(items[i])
         unsafe.StorePtr(unsafe.Add(unsafe.LoadPtr(hdr), int64(i) * 8), items[i])
     }
-    pgt_release(unsafe.LoadPtr(p))
+    pgt_release(unsafe.LoadPtr(unsafe.Add(p, 24)))
     unsafe.Copy(p, hdr, arrayHeader)
 }
 
@@ -428,6 +424,6 @@ fn StoreBytes(p *byte, data []byte) {
     if n > 0 {
         unsafe.Copy(unsafe.LoadPtr(hdr), unsafe.BytesData(data), n)
     }
-    pgt_release(unsafe.LoadPtr(p))
+    pgt_release(unsafe.LoadPtr(unsafe.Add(p, 24)))
     unsafe.Copy(p, hdr, arrayHeader)
 }
