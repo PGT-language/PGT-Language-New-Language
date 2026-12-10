@@ -337,7 +337,7 @@ fn (p *parser) parseInsert() *Stmt {
                 while true {
                     if p.isKw("DEFAULT") {
                         var* dt = p.next()
-                        row = append(row, &Expr{Kind: ExNull, Line: dt.Line, Col: dt.Col})
+                        row = append(row, &Expr{Kind: ExDefault, Line: dt.Line, Col: dt.Col})
                     } else {
                         row = append(row, p.parseExpression())
                     }

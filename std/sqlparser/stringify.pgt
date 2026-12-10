@@ -142,6 +142,7 @@ fn ExprString(e *Expr) string {
         case ExSubquery {
             return "(" + StmtString(e.Sub) + ")"
         }
+        case ExDefault { return "DEFAULT" }
     }
     return ""
 }
