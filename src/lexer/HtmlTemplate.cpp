@@ -761,16 +761,20 @@ namespace pgt
         if (!parts.empty() && parts.front().kind == PartKind::Text)
         {
             std::string &first = parts.front().text;
-            size_t nl = first.find('\n');
-            if (nl != std::string::npos && allBlank(first.substr(0, nl), 0))
-                first.erase(0, nl + 1);
+            size_t k = 0;
+            while (k < first.size() && isBlank(first[k]))
+                ++k;
+            if (k < first.size() && first[k] == '\n')
+                ++k;
+            first.erase(0, k);
         }
         if (!parts.empty() && parts.back().kind == PartKind::Text)
         {
             std::string &last = parts.back().text;
-            size_t nl = last.rfind('\n');
-            if (nl != std::string::npos && allBlank(last, nl + 1))
-                last.erase(nl);
+            while (!last.empty() && isBlank(last.back()))
+                last.pop_back();
+            if (!last.empty() && last.back() == '\n')
+                last.pop_back();
         }
 
         std::string acc = "$html" + std::to_string(line) + "_" + std::to_string(col);
