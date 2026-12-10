@@ -54,20 +54,178 @@ fn names(users []User) string {
     return out
 }
 
+fn show(db *orm.DB, q string) {
+    var* rows, err = db.SQL().Query(q)
+    if err != "" {
+        fmt.Println("query error: ", err)
+        return
+    }
+    while rows.Next() {
+        var* vals = rows.Values()
+        var* line = ""
+        for v in vals {
+            line += fmt.Sprint(v) + "|"
+        }
+        fmt.Println(line)
+    }
+}
+
+struct Legacy {
+    ID int64
+    Name string
+}
+
+struct Counter {
+    ID int64
+    Hits int
+}
+
 fn main() {
     fmt.Println(orm.TableOf(User{}), " ", orm.TableOf(Category{}), " ", orm.TableOf(Box{}), " ", orm.TableOf(Named{}))
     fmt.Println(orm.Columns(Box{}))
     fmt.Println(orm.Columns(User{}))
     fmt.Println(orm.ColumnName("UserID"), " ", orm.ColumnName("CreatedAt"), " ", orm.ColumnName("HTTPCode"), " ", orm.ColumnName("ID"))
+    fmt.Println(orm.TableNameFor("Person"), " ", orm.TableNameFor("Day"), " ", orm.TableNameFor("Bus"), " ", orm.TableNameFor("OrderItem"))
 
     var* db, err = orm.Open(sqlite.Open(":memory:"))
     if err != "" {
         fmt.Println("open: ", err)
         return
     }
-    fmt.Println("migrate: ", db.AutoMigrate(User{}, Category{}, Box{}, Named{}))
+    db.Exec("CREATE TABLE legacies (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT)")
+    db.Exec("INSERT INTO legacies (name) VALUES ('old')")
+    fmt.Println("migrate: ", db.AutoMigrate(User{}, Category{}, Box{}, Named{}, Legacy{}))
     fmt.Println("migrate again: ", db.AutoMigrate(User{}, Category{}, Box{}, Named{}))
-    db.Exec("INSERT INTO boxes (label) VALUES ('x')")
+    show(db, "SELECT name, sql FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    show(db, "SELECT name, tbl_name, sql FROM sqlite_master WHERE type = 'index' AND sql IS NOT NULL ORDER BY name")
+    show(db, "PRAGMA table_info(boxes)")
+
+    var* mdb = db.Table("legacies")
+    fmt.Println(mdb.Error == "")
+    db.Exec("ALTER TABLE legacies ADD COLUMN extra TEXT")
+    fmt.Println("migrate legacy: ", db.AutoMigrate(Legacy{}))
+    show(db, "PRAGMA table_info(legacies)")
+
+    var* ann = User{Name: "ann", Email: "ann@x.io", Age: 30, Score: 1.5, Active: true, Avatar: [byte(1), byte(2), byte(3)]}
+    var* r = db.Create(&ann)
+    check("create ann", r)
+    fmt.Println("created: ", ann.ID, " ", r.RowsAffected, " ", ann.CreatedAt > 0, " ", ann.UpdatedAt > 0)
+    var* bob = User{Name: "bob", Email: "bob@x.io", Age: 17}
+    check("create bob", db.Create(&bob))
+    var* batch = [User{Name: "cat", Email: "cat@x.io", Age: 25}, User{Name: "dan", Email: "dan@x.io", Age: 41}, User{Name: "eve", Email: "eve@x.io", Age: 19}]
+    var* br = db.Create(&batch)
+    check("batch", br)
+    fmt.Println("batch: ", br.RowsAffected, " ", batch[0].ID, " ", batch[1].ID, " ", batch[2].ID)
+    var* dup = User{Name: "dup", Email: "ann@x.io"}
+    fmt.Println("dup: ", db.Create(&dup).Error != "")
+    var* nn = User{Email: "n@x.io"}
+    fmt.Println("not null: ", db.Create(&nn).Error)
+
+    var* got User
+    check("first", db.First(&got))
+    fmt.Println("first: ", got.ID, " ", got.Name, " ", got.Age, " ", got.Score, " ", got.Active, " ", len(got.Avatar), " ", got.Avatar[2])
+    var* last User
+    db.Last(&last)
+    fmt.Println("last: ", last.Name)
+    var* take User
+    db.Take(&take)
+    fmt.Println("take: ", take.Name)
+    var* byPK User
+    db.First(&byPK, bob.ID)
+    fmt.Println("by pk: ", byPK.Name)
+    var* byStr User
+    db.First(&byStr, "name = ?", "cat")
+    fmt.Println("by cond: ", byStr.Name)
+    var* missing User
+    var* mr = db.First(&missing, 9999)
+    fmt.Println("missing: ", mr.Error, " ", mr.Error == orm.ErrRecordNotFound)
+    var* tr = db.Take(&missing, "name = ?", "zzz")
+    fmt.Println("take missing: ", tr.Error)
+    var* lr = db.Last(&missing, "name = ?", "zzz")
+    fmt.Println("last missing: ", lr.Error)
+
+    var* all []User
+    var* fr = db.Find(&all)
+    fmt.Println("find all: ", len(all), " ", fr.RowsAffected, " ", fr.Error == "")
+    var* none []User
+    var* nr = db.Where("age > ?", 1000).Find(&none)
+    fmt.Println("find none: ", len(none), " ", nr.Error == "", " ", nr.RowsAffected)
+
+    var* adults []User
+    db.Where("age > ?", 18).Order("name desc").Limit(3).Find(&adults)
+    fmt.Println("adults: ", names(adults))
+    var* page []User
+    db.Order("age").Limit(2).Offset(1).Find(&page)
+    fmt.Println("page: ", names(page))
+    var* offOnly []User
+    db.Order("id").Offset(3).Find(&offOnly)
+    fmt.Println("offset only: ", names(offOnly))
+
+    var* q = db.Where("age > ?", 18)
+    var* qa []User
+    var* qb []User
+    q.Order("name").Find(&qa)
+    db.Order("name").Find(&qb)
+    fmt.Println("session: ", len(qa), " ", len(qb))
+    var* qc []User
+    q.Where("age < ?", 40).Find(&qc)
+    var* qd []User
+    q.Find(&qd)
+    fmt.Println("session2: ", len(qc), " ", len(qd))
+
+    var* ors []User
+    db.Where("name = ?", "ann").Or("name = ?", "bob").Order("id").Find(&ors)
+    fmt.Println("or: ", names(ors))
+    var* nots []User
+    db.Not("name = ?", "ann").Order("id").Find(&nots)
+    fmt.Println("not: ", names(nots))
+    var* nots2 []User
+    db.Not(map[string]any{"name": "ann", "age": 30}).Find(&nots2)
+    fmt.Println("not map: ", len(nots2))
+    var* byStruct []User
+    db.Where(&User{Name: "dan"}).Find(&byStruct)
+    fmt.Println("struct cond: ", names(byStruct))
+    var* byMap []User
+    db.Where(map[string]any{"age": 25, "name": "cat"}).Find(&byMap)
+    fmt.Println("map cond: ", names(byMap))
+    var* byPk []User
+    db.Where(ann.ID).Find(&byPk)
+    fmt.Println("pk cond: ", names(byPk))
+    var* inNames = ["ann", "dan"]
+    var* byIn []User
+    db.Where("name IN ?", inNames).Order("id").Find(&byIn)
+    fmt.Println("in: ", names(byIn))
+    var* idList []int64 = [ann.ID, bob.ID]
+    var* byIds []User
+    db.Find(&byIds, idList)
+    fmt.Println("ids: ", names(byIds))
+    var* ptrs []*User
+    db.Order("id").Limit(2).Find(&ptrs)
+    fmt.Println("ptrs: ", len(ptrs), " ", ptrs[0].Name, " ", ptrs[1].Name)
+
+    var* sel []User
+    db.Select("name", "age").Order("id").Limit(1).Find(&sel)
+    fmt.Println("select: ", sel[0].Name, " ", sel[0].Age, " ", sel[0].Email == "")
+
+    var* cnt int64
+    db.Model(&User{}).Count(&cnt)
+    fmt.Println("count: ", cnt)
+    db.Model(&User{}).Where("age >= ?", 25).Count(&cnt)
+    fmt.Println("count where: ", cnt)
+    db.Table("users").Count(&cnt)
+    fmt.Println("count table: ", cnt)
+    db.Model(&User{}).Distinct().Select("active").Count(&cnt)
+    fmt.Println("count distinct: ", cnt)
+    db.Model(&User{}).Group("active").Count(&cnt)
+    fmt.Println("count group: ", cnt)
+
+    var* nameList []string
+    db.Model(&User{}).Order("id").Pluck("name", &nameList)
+    fmt.Println("pluck: ", nameList)
+    var* ageList []int
+    db.Model(&User{}).Where("age > ?", 20).Order("age").Pluck("age", &ageList)
+    fmt.Println("pluck int: ", ageList)
+
 }
 
 return 0
