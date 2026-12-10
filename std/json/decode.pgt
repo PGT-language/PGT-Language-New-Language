@@ -1,0 +1,328 @@
+package json
+
+#use (
+    "reflect"
+    "strings"
+    "unsafe"
+    "base64"
+    "maps"
+    "conv"
+)
+
+extern fn pgt_i_cast_anyslot(p *byte) *any
+extern fn pgt_release(p *byte)
+
+struct decoder {
+    err string
+}
+
+fn kindName(v *Value) string {
+    if v.kind == Null {
+        return "null"
+    }
+    if v.kind == Bool {
+        return "bool"
+    }
+    if v.kind == Number {
+        return "number " + v.text
+    }
+    if v.kind == String {
+        return "string"
+    }
+    if v.kind == Array {
+        return "array"
+    }
+    return "object"
+}
+
+fn (d *decoder) mismatch(v *Value, t *reflect.Type, where string) {
+    if d.err == "" {
+        var* target = "value of type " + t.Name
+        if where != "" {
+            target = "field " + where + " of type " + t.Name
+        }
+        d.err = "json: cannot unmarshal " + kindName(v) + " into " + target
+    }
+}
+
+fn mapDropFn() *byte {
+    var* probe = make(map[string]int)
+    var* raw = unsafe.DataOf(probe)
+    return unsafe.LoadPtr(unsafe.Add(raw, -24))
+}
+
+fn decodeAny(v *Value) any {
+    if v.kind == Bool {
+        return v.text == "true"
+    }
+    if v.kind == Number {
+        var* n, ok = parseInt64(v.text)
+        if ok {
+            return n
+        }
+        return conv.ParseFloat(v.text)
+    }
+    if v.kind == String {
+        return v.text
+    }
+    if v.kind == Array {
+        var* out []any = []
+        for it in v.items {
+            out = append(out, decodeAny(it))
+        }
+        return out
+    }
+    if v.kind == Object {
+        var* m = make(map[string]any)
+        for i in 0..len(v.keys) {
+            m[v.keys[i]] = decodeAny(v.items[i])
+        }
+        return m
+    }
+    return nil
+}
+
+fn (d *decoder) intValue(v *Value, t *reflect.Type, where string, lo int64, hi int64) (int64, bool) {
+    var* text = v.text
+    if v.kind == String {
+        text = v.text
+    } else if v.kind != Number {
+        d.mismatch(v, t, where)
+        return 0, false
+    }
+    var* n, ok = parseInt64(text)
+    if !ok || n < lo || n > hi {
+        d.mismatch(v, t, where)
+        return 0, false
+    }
+    return n, true
+}
+
+fn (d *decoder) assign(v *Value, t *reflect.Type, p *byte, where string, quoted bool) {
+    if d.err != "" {
+        return
+    }
+    var* k = t.Kind
+    if v.kind == Null {
+        if k == reflect.KindPointer || k == reflect.KindMap {
+            unsafe.StorePtr(p, nil)
+        } else if k == reflect.KindAny || k == reflect.KindIface {
+            *pgt_i_cast_anyslot(p) = nil
+        } else if k == reflect.KindArray {
+            reflect.StoreSlice(p, t.Elem, [])
+        }
+        return
+    }
+    if quoted && v.kind != String {
+        d.mismatch(v, t, where)
+        return
+    }
+    if quoted && k != reflect.KindString {
+        var* inner, err = Parse(v.text)
+        if err != "" || inner.kind == String {
+            d.mismatch(v, t, where)
+            return
+        }
+        d.assign(inner, t, p, where, false)
+        return
+    }
+    if k == reflect.KindAny {
+        *pgt_i_cast_anyslot(p) = decodeAny(v)
+        return
+    }
+    if (k == reflect.KindInt || k == reflect.KindInt64 || k == reflect.KindUint64 || k == reflect.KindByte ||
+        k == reflect.KindChar || k == reflect.KindFloat) && v.kind != Number {
+        d.mismatch(v, t, where)
+        return
+    }
+    if k == reflect.KindInt {
+        var* n, ok = d.intValue(v, t, where, -2147483648, 2147483647)
+        if ok {
+            unsafe.StoreInt(p, int(n))
+        }
+    } else if k == reflect.KindInt64 {
+        var* n, ok = d.intValue(v, t, where, -9223372036854775807 - 1, 9223372036854775807)
+        if ok {
+            unsafe.StoreInt64(p, n)
+        }
+    } else if k == reflect.KindByte || k == reflect.KindChar {
+        var* n, ok = d.intValue(v, t, where, 0, 255)
+        if ok {
+            unsafe.StoreByte(p, byte(n))
+        }
+    } else if k == reflect.KindUint64 {
+        var* n, ok = parseUint64(v.text)
+        if !ok {
+            d.mismatch(v, t, where)
+            return
+        }
+        unsafe.StoreInt64(p, int64(n))
+    } else if k == reflect.KindFloat {
+        unsafe.StoreFloat(p, conv.ParseFloat(v.text))
+    } else if k == reflect.KindBool {
+        if v.kind != Bool {
+            d.mismatch(v, t, where)
+            return
+        }
+        unsafe.StoreBool(p, v.text == "true")
+    } else if k == reflect.KindString {
+        if v.kind != String {
+            d.mismatch(v, t, where)
+            return
+        }
+        unsafe.StoreString(p, v.text)
+    } else if k == reflect.KindArray {
+        d.assignArray(v, t, p, where)
+    } else if k == reflect.KindPointer {
+        var* q = unsafe.LoadPtr(p)
+        if q != nil {
+            d.assign(v, t.Elem, q, where, false)
+            return
+        }
+        var* fresh = reflect.New(t.Elem)
+        d.assign(v, t.Elem, fresh, where, false)
+        if d.err == "" {
+            unsafe.StorePtr(p, fresh)
+        }
+        pgt_release(fresh)
+    } else if k == reflect.KindStruct {
+        d.assignStruct(v, t, p, where)
+    } else if k == reflect.KindMap {
+        d.assignMap(v, t, p, where)
+    } else {
+        d.mismatch(v, t, where)
+    }
+}
+
+fn (d *decoder) assignArray(v *Value, t *reflect.Type, p *byte, where string) {
+    if t.Elem.Kind == reflect.KindByte && v.kind == String {
+        var* raw, err = base64.Decode(v.text)
+        if err != "" {
+            if d.err == "" {
+                d.err = "json: " + err
+            }
+            return
+        }
+        reflect.StoreBytes(p, raw)
+        return
+    }
+    if v.kind != Array {
+        d.mismatch(v, t, where)
+        return
+    }
+    var* items []*byte = []
+    for it in v.items {
+        var* slot = reflect.New(t.Elem)
+        items = append(items, slot)
+        d.assign(it, t.Elem, slot, where, false)
+    }
+    if d.err == "" {
+        reflect.StoreSlice(p, t.Elem, items)
+    }
+    for slot in items {
+        pgt_release(slot)
+    }
+}
+
+fn (d *decoder) assignStruct(v *Value, t *reflect.Type, p *byte, where string) {
+    if v.kind != Object {
+        d.mismatch(v, t, where)
+        return
+    }
+    var* fields = fieldsOf(t)
+    for i in 0..len(v.keys) {
+        var* key = v.keys[i]
+        var* found = -1
+        for j in 0..len(fields) {
+            if fields[j].name == key {
+                found = j
+                break
+            }
+        }
+        if found < 0 {
+            for j in 0..len(fields) {
+                if strings.EqualFold(fields[j].name, key) {
+                    found = j
+                    break
+                }
+            }
+        }
+        if found < 0 {
+            continue
+        }
+        var* f = fields[found]
+        var* ft = reflect.FieldTypeAt(t, f.index)
+        var* quoted = f.asString && (ft.Kind == reflect.KindString || ft.Kind == reflect.KindInt ||
+            ft.Kind == reflect.KindInt64 || ft.Kind == reflect.KindUint64 || ft.Kind == reflect.KindFloat ||
+            ft.Kind == reflect.KindBool)
+        d.assign(v.items[i], ft, reflect.FieldPtr(t, p, f.index), structName(t) + "." + f.name, quoted)
+        if d.err != "" {
+            return
+        }
+    }
+}
+
+fn structName(t *reflect.Type) string {
+    var* name = t.Name
+    var* dot = strings.LastIndex(name, ".")
+    if dot >= 0 {
+        return name[dot + 1:len(name)]
+    }
+    return name
+}
+
+fn (d *decoder) assignMap(v *Value, t *reflect.Type, p *byte, where string) {
+    if v.kind != Object {
+        d.mismatch(v, t, where)
+        return
+    }
+    if !strings.HasPrefix(t.Name, "map[string]") {
+        if d.err == "" {
+            d.err = "json: cannot unmarshal object into value of type " + t.Name + ": only string keys are supported"
+        }
+        return
+    }
+    var* m = unsafe.LoadPtr(p)
+    if m == nil {
+        m = maps.New(reflect.Desc(reflect.TypeOf("")), reflect.Desc(t.Elem), mapDropFn())
+        unsafe.StorePtr(p, m)
+        pgt_release(m)
+    }
+    for i in 0..len(v.keys) {
+        var* slot = reflect.New(t.Elem)
+        d.assign(v.items[i], t.Elem, slot, where, false)
+        if d.err == "" {
+            var* key = v.keys[i]
+            var* kp = &key
+            maps.Set(m, unsafe.DataOf(kp), slot)
+        }
+        pgt_release(slot)
+        if d.err != "" {
+            return
+        }
+    }
+}
+
+fn Unmarshal(data string, v any) string {
+    var* k = reflect.Kind(v)
+    if k != reflect.KindPointer {
+        if k == reflect.KindNil {
+            return "json: Unmarshal(nil)"
+        }
+        return "json: Unmarshal(non-pointer " + reflect.TypeName(v) + ")"
+    }
+    if reflect.Data(v) == nil {
+        return "json: Unmarshal(nil " + reflect.TypeName(v) + ")"
+    }
+    var* tree, err = Parse(data)
+    if err != "" {
+        return err
+    }
+    var* d = decoder{err: ""}
+    d.assign(tree, reflect.TypeOf(v).Elem, reflect.Data(v), "", false)
+    return d.err
+}
+
+fn (v *Value) Decode(out any) string {
+    return Unmarshal(v.Raw(), out)
+}

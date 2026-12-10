@@ -1,0 +1,70 @@
+package json
+
+#use "c"
+
+c {
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <string.h>
+    #include <math.h>
+
+    char *pgt_json_float(double v) {
+        char *buf = malloc(40);
+        if (!buf) {
+            return NULL;
+        }
+        if (v == 0) {
+            strcpy(buf, signbit(v) ? "-0" : "0");
+            return buf;
+        }
+        for (int prec = 1; prec <= 17; prec++) {
+            snprintf(buf, 40, "%.*g", prec, v);
+            if (strtod(buf, NULL) == v) {
+                break;
+            }
+        }
+        char *e = strchr(buf, 'e');
+        if (e) {
+            int exp = atoi(e + 1);
+            if (exp >= -6 && exp < 21) {
+                snprintf(buf, 40, "%.17g", v);
+                for (int prec = 1; prec <= 17; prec++) {
+                    char tmp[40];
+                    snprintf(tmp, 40, "%.*g", prec, v);
+                    if (strtod(tmp, NULL) == v) {
+                        int digits = prec - 1 - exp;
+                        if (digits < 0) {
+                            digits = 0;
+                        }
+                        snprintf(buf, 40, "%.*f", digits, v);
+                        break;
+                    }
+                }
+            } else {
+                char mant[40];
+                int mlen = (int)(e - buf);
+                memcpy(mant, buf, mlen);
+                mant[mlen] = 0;
+                snprintf(buf, 40, "%se%s%d", mant, exp < 0 ? "-" : "+", exp < 0 ? -exp : exp);
+            }
+        }
+        return buf;
+    }
+
+    int32_t pgt_json_finite(double v) {
+        return isfinite(v) ? 1 : 0;
+    }
+}
+
+extern fn pgt_json_float(v float) *byte
+extern fn pgt_json_finite(v float) int
+
+fn formatFloat(v float) (string, string) {
+    if pgt_json_finite(v) == 0 {
+        return "", "json: unsupported value: " + v
+    }
+    var* p = pgt_json_float(v)
+    var* s = c.GoString(p)
+    c.Free(p)
+    return s, ""
+}

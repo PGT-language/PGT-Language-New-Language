@@ -1,0 +1,316 @@
+package json
+
+#use (
+    "reflect"
+    "unsafe"
+    "base64"
+    "maps"
+    "sort"
+)
+
+struct encoder {
+    out []string
+    err string
+    depth int
+}
+
+struct fieldInfo {
+    name string
+    index int
+    omitEmpty bool
+    asString bool
+}
+
+fn exported(name string) bool {
+    return len(name) > 0 && name[0] >= 'A' && name[0] <= 'Z'
+}
+
+fn fieldsOf(t *reflect.Type) []fieldInfo {
+    var* out []fieldInfo = []
+    for i in 0..reflect.FieldCount(t) {
+        var* name = reflect.FieldNameAt(t, i)
+        if !exported(name) {
+            continue
+        }
+        var* tag, has = reflect.TagLookup(reflect.FieldTagAt(t, i), "json")
+        if has && tag == "-" {
+            continue
+        }
+        var* f = fieldInfo{name: name, index: i, omitEmpty: false, asString: false}
+        if has {
+            var* comma = -1
+            for k in 0..len(tag) {
+                if tag[k] == ',' {
+                    comma = k
+                    break
+                }
+            }
+            var* tagName = tag
+            var* opts = ""
+            if comma >= 0 {
+                tagName = tag[0:comma]
+                opts = tag[comma:len(tag)]
+            }
+            if tagName != "" {
+                f.name = tagName
+            }
+            f.omitEmpty = hasOption(opts, "omitempty")
+            f.asString = hasOption(opts, "string")
+        }
+        out = append(out, f)
+    }
+    return out
+}
+
+fn hasOption(opts string, name string) bool {
+    var* start = 0
+    for i in 0..len(opts) + 1 {
+        if i == len(opts) || opts[i] == ',' {
+            if opts[start:i] == name {
+                return true
+            }
+            start = i + 1
+        }
+    }
+    return false
+}
+
+fn (e *encoder) add(s string) {
+    e.out = append(e.out, s)
+}
+
+fn (e *encoder) fail(msg string) {
+    if e.err == "" {
+        e.err = msg
+    }
+}
+
+fn isEmpty(t *reflect.Type, p *byte) bool {
+    var* k = t.Kind
+    if k == reflect.KindInt {
+        return unsafe.LoadInt(p) == 0
+    }
+    if k == reflect.KindInt64 || k == reflect.KindUint64 {
+        return unsafe.LoadInt64(p) == 0
+    }
+    if k == reflect.KindFloat {
+        return unsafe.LoadFloat(p) == 0.0
+    }
+    if k == reflect.KindByte || k == reflect.KindChar {
+        return unsafe.LoadByte(p) == 0
+    }
+    if k == reflect.KindBool {
+        return !unsafe.LoadBool(p)
+    }
+    if k == reflect.KindString {
+        return unsafe.LoadString(p) == ""
+    }
+    if k == reflect.KindArray {
+        return reflect.SliceLen(p) == 0
+    }
+    if k == reflect.KindPointer {
+        return unsafe.LoadPtr(p) == nil
+    }
+    if k == reflect.KindMap {
+        return maps.Len(unsafe.LoadPtr(p)) == 0
+    }
+    if k == reflect.KindAny || k == reflect.KindIface {
+        return unsafe.LoadPtr(unsafe.Add(p, 8)) == nil
+    }
+    return false
+}
+
+fn (e *encoder) encodeAny(a any) {
+    var* k = reflect.Kind(a)
+    if k == reflect.KindNil {
+        e.add("null")
+        return
+    }
+    var* t = reflect.TypeOf(a)
+    if k == reflect.KindPointer {
+        var* data = reflect.Data(a)
+        if data == nil {
+            e.add("null")
+            return
+        }
+        e.encodeAt(t.Elem, data)
+        return
+    }
+    if k == reflect.KindMap {
+        e.encodeMap(t, reflect.Data(a))
+        return
+    }
+    e.encodeAt(t, reflect.Data(a))
+}
+
+fn (e *encoder) encodeAt(t *reflect.Type, p *byte) {
+    if e.err != "" {
+        return
+    }
+    e.depth++
+    if e.depth > maxDepth {
+        e.fail("json: unsupported value: encountered a cycle or exceeded max depth")
+        return
+    }
+    var* k = t.Kind
+    if k == reflect.KindInt {
+        e.add("" + unsafe.LoadInt(p))
+    } else if k == reflect.KindInt64 {
+        e.add("" + unsafe.LoadInt64(p))
+    } else if k == reflect.KindUint64 {
+        e.add("" + uint64(unsafe.LoadInt64(p)))
+    } else if k == reflect.KindByte || k == reflect.KindChar {
+        e.add("" + int(unsafe.LoadByte(p)))
+    } else if k == reflect.KindFloat {
+        var* s, err = formatFloat(unsafe.LoadFloat(p))
+        if err != "" {
+            e.fail(err)
+        } else {
+            e.add(s)
+        }
+    } else if k == reflect.KindBool {
+        if unsafe.LoadBool(p) {
+            e.add("true")
+        } else {
+            e.add("false")
+        }
+    } else if k == reflect.KindString {
+        e.add(Quote(unsafe.LoadString(p)))
+    } else if k == reflect.KindArray {
+        e.encodeArray(t, p)
+    } else if k == reflect.KindPointer {
+        var* q = unsafe.LoadPtr(p)
+        if q == nil {
+            e.add("null")
+        } else {
+            e.encodeAt(t.Elem, q)
+        }
+    } else if k == reflect.KindStruct {
+        e.encodeStruct(t, p)
+    } else if k == reflect.KindMap {
+        e.encodeMap(t, unsafe.LoadPtr(p))
+    } else if k == reflect.KindAny || k == reflect.KindIface {
+        e.encodeAny(reflect.Load(t, p))
+    } else {
+        e.fail("json: unsupported type: " + t.Name)
+    }
+    e.depth--
+}
+
+fn (e *encoder) encodeArray(t *reflect.Type, p *byte) {
+    var* n = reflect.SliceLen(p)
+    if t.Elem.Kind == reflect.KindByte {
+        var* raw = unsafe.BytesAt(unsafe.LoadPtr(p), n)
+        e.add("\"" + base64.Encode(raw) + "\"")
+        return
+    }
+    e.add("[")
+    for i in 0..n {
+        if i > 0 {
+            e.add(",")
+        }
+        e.encodeAt(t.Elem, reflect.SliceElem(t.Elem, p, i))
+    }
+    e.add("]")
+}
+
+fn (e *encoder) encodeStruct(t *reflect.Type, p *byte) {
+    e.add("{")
+    var* first = true
+    for f in fieldsOf(t) {
+        var* ft = reflect.FieldTypeAt(t, f.index)
+        var* fp = reflect.FieldPtr(t, p, f.index)
+        if f.omitEmpty && isEmpty(ft, fp) {
+            continue
+        }
+        if !first {
+            e.add(",")
+        }
+        first = false
+        e.add(Quote(f.name) + ":")
+        if f.asString && (ft.Kind == reflect.KindString || ft.Kind == reflect.KindInt || ft.Kind == reflect.KindInt64 ||
+            ft.Kind == reflect.KindUint64 || ft.Kind == reflect.KindFloat || ft.Kind == reflect.KindBool) {
+            var* sub = encoder{out: [], err: "", depth: e.depth}
+            sub.encodeAt(ft, fp)
+            if sub.err != "" {
+                e.fail(sub.err)
+                return
+            }
+            e.add(Quote(joinParts(sub.out)))
+        } else {
+            e.encodeAt(ft, fp)
+        }
+    }
+    e.add("}")
+}
+
+fn (e *encoder) encodeMap(t *reflect.Type, m *byte) {
+    if m == nil {
+        e.add("null")
+        return
+    }
+    var* kt = maps.KeyType(m)
+    var* vt = maps.ValType(m)
+    var* keys []string = []
+    var* at []int64 = []
+    var* i = maps.Next(m, 0)
+    while i >= 0 {
+        var* kp = maps.KeyAt(m, i)
+        var* key = ""
+        if kt.Kind == reflect.KindString {
+            key = unsafe.LoadString(kp)
+        } else if kt.Kind == reflect.KindInt {
+            key = "" + unsafe.LoadInt(kp)
+        } else if kt.Kind == reflect.KindInt64 {
+            key = "" + unsafe.LoadInt64(kp)
+        } else if kt.Kind == reflect.KindUint64 {
+            key = "" + uint64(unsafe.LoadInt64(kp))
+        } else {
+            e.fail("json: unsupported map key type in " + t.Name)
+            return
+        }
+        keys = append(keys, key)
+        at = append(at, i)
+        i = maps.Next(m, i + 1)
+    }
+    var* order []string = []
+    for k in keys {
+        order = append(order, k)
+    }
+    sort.Strings(order)
+    var* used = make([]bool, len(keys))
+    e.add("{")
+    for j in 0..len(order) {
+        var* idx = 0
+        for q in 0..len(keys) {
+            if !used[q] && keys[q] == order[j] {
+                idx = q
+                break
+            }
+        }
+        used[idx] = true
+        if j > 0 {
+            e.add(",")
+        }
+        e.add(Quote(order[j]) + ":")
+        e.encodeAt(vt, maps.ValAt(m, at[idx]))
+    }
+    e.add("}")
+}
+
+fn Marshal(v any) (string, string) {
+    var* e = encoder{out: [], err: "", depth: 0}
+    e.encodeAny(v)
+    if e.err != "" {
+        return "", e.err
+    }
+    return joinParts(e.out), ""
+}
+
+fn MarshalIndent(v any, prefix string, indent string) (string, string) {
+    var* s, err = Marshal(v)
+    if err != "" {
+        return "", err
+    }
+    return Indent(s, prefix, indent)
+}

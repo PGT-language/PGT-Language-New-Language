@@ -47,8 +47,17 @@ fn describe(ch char) string {
     if ch == '\'' {
         return "'\\''"
     }
+    if ch == '\t' {
+        return "'\\t'"
+    }
+    if ch == '\n' {
+        return "'\\n'"
+    }
+    if ch == '\r' {
+        return "'\\r'"
+    }
     if int(ch) < 32 {
-        return "control character " + int(ch)
+        return "'\\x" + string(hexDigits[int(ch) >> 4]) + string(hexDigits[int(ch) & 15]) + "'"
     }
     return "'" + string(ch) + "'"
 }
