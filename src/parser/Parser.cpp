@@ -1254,8 +1254,10 @@ namespace pgt
             std::string text = t.text;
             int baseLine = t.line, baseCol = t.col;
             advance();
-            sqlValidate(text, baseLine, baseCol);
-            std::string kw = sqlFirstKeyword(text);
+            std::vector<std::string> params;
+            std::string sqlText = sqlTransform(text, params);
+            sqlValidate(sqlText, baseLine, baseCol);
+            std::string kw = sqlFirstKeyword(sqlText);
             std::string method;
             if (kw == "SELECT" || kw == "WITH")
                 method = "Query";
@@ -1265,8 +1267,6 @@ namespace pgt
                 throw CompileError("unsupported SQL statement in sql block: '" + (kw.empty() ? std::string("?") : kw) +
                                        "' (expected SELECT, INSERT, UPDATE, DELETE, CREATE or DROP)",
                                    baseLine, baseCol);
-            std::vector<std::string> params;
-            std::string sqlText = sqlTransform(text, params);
             Token dbTok = t;
             dbTok.text = "db";
             auto recv = make<VarRef>(dbTok);

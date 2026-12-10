@@ -1202,6 +1202,41 @@ c {
 
 `std/c` — настоящий пакет на PGT (как `std/asm`): токенайзер C, `CheckBlock` и `PrepareBlock` (те же проверки и тот же текст функции, что делает компилятор), типы C, привязки к libc по файлам заголовков (`c.Puts`, `c.Atoi`, `c.Strlen`, `c.Sqrt`, `c.Open`, `c.Errno` и т.д.) и `CString`/`GoString`. Подробности — в std/README.md.
 
+## SQL-вставки `sql { }`
+
+Блок `sql { }` содержит один SQL-оператор. Нужен импорт `#use "sql"` (пакет `std/sql`); без него: `sql block needs #use "pgt/std/sql"`. Блок — выражение: компилятор превращает его в вызов `db.Exec(...)` или `db.Query(...)`, где `db` — переменная с именем `db` в области видимости (получатель; подойдёт и `*sql.Tx`, если транзакция названа `db`). По первому слову оператора выбирается метод: `SELECT` и `WITH` дают `db.Query` и результат `(*sql.Rows, string)`, а `INSERT`, `UPDATE`, `DELETE`, `CREATE` и `DROP` — `db.Exec` и результат `(sql.Result, string)`. Как обычный вызов с несколькими результатами, блок можно присваивать нескольким переменным или использовать как отдельный оператор с отброшенным результатом.
+
+```pgt
+package main
+
+#use (
+    "sqlite"
+    "fmt"
+    "sql"
+)
+
+fn main() {
+    var* db, err = sql.Open(sqlite.Open(":memory:"))
+    var* _, e1 = sql { CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT NOT NULL, age INT) }
+    var* nm = "bob"
+    var* ag = 30
+    var* res, e2 = sql { INSERT INTO users (name, age) VALUES ({nm}, {ag}) }
+    fmt.Println(res.LastInsertId, res.RowsAffected, e1, e2)
+    var* rows, e3 = sql { SELECT id, name FROM users WHERE age >= {ag} ORDER BY name }
+    while rows.Next() {
+        var* id int64
+        var* name string
+        rows.Scan(&id, &name)
+        fmt.Println(id, name)
+    }
+}
+return 0
+```
+
+`{имя}`, где `имя` — переменная PGT в области видимости, — параметр запроса: в тексте SQL он заменяется на `?`, значения передаются аргументами вызова в порядке появления (повторный плейсхолдер — повторный параметр). `{db}` в тексте допустим, но параметром не становится и убирается. Плейсхолдеры внутри строк и комментариев SQL не подставляются. Любая другая `{` в блоке — ошибка `invalid placeholder in sql block: expected {name}`.
+
+Текст блока пишется как обычный SQL: строки `'...'` (кавычка внутри удваивается: `'it''s'`), идентификаторы в `"..."` и `` `...` ``, комментарии `--` и `/* */`. Блок должен содержать ровно один оператор; завершающий `;` допустим. В самом компиляторе остаётся только маленькая обёртка синтаксиса блока: захват текста, плейсхолдеры, проверка одного оператора, баланса круглых скобок и закрытых строк/комментариев, выбор `db.Query` или `db.Exec` по первому слову. Полный разбор синтаксиса SQL на самом PGT — пакет `sqlparser` (`Parse`/`ParseAll`, как `std/asm` рядом с ассемблерными вставками и `std/c` рядом со вставками на C): им тексты проверяются до выполнения. Ошибки выполнения драйвер возвращает строкой результата, как у `db.Exec`/`db.Query`. Незакрытый блок — `unterminated sql block`.
+
 ## Режим ядра (freestanding)
 
 `pgt build <dir> --freestanding` (или строка `target kernel` в `pgt.mod`) собирает ядро без libc: цель `x86_64-unknown-none-elf`, без красной зоны, `-mcmodel=kernel`, без SSE (поэтому `float` в таком режиме — ошибка компиляции), компоновка `ld.lld` с линкер-скриптом.
