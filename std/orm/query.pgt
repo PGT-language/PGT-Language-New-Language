@@ -186,7 +186,8 @@ fn pkExpr(sch *Schema, table string, cl clause, neg bool) (string, []any) {
     if isArrayArg(v) {
         var* n = reflect.Len(v)
         if n == 0 {
-            return neg ? "1 = 1" : "1 = 0", []
+            var* none []any = []
+            return neg ? "1 = 1" : "1 = 0", none
         }
         var* flat []any = []
         var* inner = ""
@@ -259,7 +260,8 @@ fn (db *DB) buildSelect(sch *Schema, columns string, forCount bool) (string, []a
     var* msch = db.scopeSchema(sch)
     var* table = db.tableName(msch)
     if table == "" {
-        return "", [], ErrNoModel
+        var* none []any = []
+        return "", none, ErrNoModel
     }
     var* args []any = []
     var* cols = columns
@@ -272,7 +274,7 @@ fn (db *DB) buildSelect(sch *Schema, columns string, forCount bool) (string, []a
             cols = "*"
         }
     }
-    var* q = "SELECT " + (db.st.distinct && columns == "" ? "DISTINCT " : "") + cols + " FROM " + quoteTable(table)
+    var* q = "SELECT " + (db.st.distinct && !forCount ? "DISTINCT " : "") + cols + " FROM " + quoteTable(table)
     for j in db.st.joins {
         var* jt, ja = expandArgs(j.expr, j.args)
         q += " " + jt

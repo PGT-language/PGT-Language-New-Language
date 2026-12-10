@@ -1,0 +1,315 @@
+package orm
+
+#use (
+    "reflect"
+    "strings"
+    "sql"
+)
+
+fn mapColumns(sch *Schema, cols []string) []*Field {
+    var* out []*Field = []
+    for c in cols {
+        var* name = c
+        var* dot = strings.LastIndex(c, ".")
+        if dot >= 0 {
+            name = substr(c, dot + 1, len(c) - dot - 1)
+        }
+        out = append(out, sch.byName(name))
+    }
+    return out
+}
+
+fn (db *DB) scanRows(tg *target, rows *sql.Rows) (int, string) {
+    var* fields = mapColumns(tg.schema, rows.Columns())
+    var* items []*byte = []
+    var* n = 0
+    while rows.Next() {
+        var* vals = rows.Values()
+        var* base *byte
+        if tg.kind == tgSingle {
+            base = tg.base
+        } else {
+            base = newBox(tg.schema)
+            items = append(items, base)
+        }
+        for i in 0..len(vals) {
+            if fields[i] != nil {
+                fields[i].set(base, vals[i])
+            }
+        }
+        n++
+        if tg.kind == tgSingle {
+            rows.Close()
+            break
+        }
+    }
+    var* err = rows.Err()
+    if err != "" {
+        return n, err
+    }
+    if tg.kind == tgSlice {
+        reflect.StoreSlice(tg.base, tg.elemType, items)
+    } else if tg.kind == tgPtrSlice {
+        reflect.StorePointerSlice(tg.base, items)
+    }
+    return n, ""
+}
+
+fn addConds(n *DB, conds []any) {
+    if len(conds) == 0 {
+        return
+    }
+    var* rest []any = []
+    for i in 1..len(conds) {
+        rest = append(rest, conds[i])
+    }
+    for cl in condClauses(conds[0], rest, kindAnd) {
+        n.st.wheres = append(n.st.wheres, cl)
+    }
+}
+
+fn (db *DB) runFind(tg *target, mustExist bool) *DB {
+    var* q = ""
+    var* args []any = []
+    if db.st.isRaw {
+        q = db.st.raw
+        args = db.st.rawArgs
+    } else {
+        var* berr = ""
+        q, args, berr = db.buildSelect(tg.schema, "", false)
+        if berr != "" {
+            return db.fail(berr)
+        }
+    }
+    var* rows, err = db.querySQL(q, args)
+    if err != "" {
+        return db.fail(err)
+    }
+    var* n, serr = db.scanRows(tg, rows)
+    if serr != "" {
+        return db.fail(serr)
+    }
+    db.RowsAffected = int64(n)
+    if n == 0 {
+        if mustExist {
+            db.Error = ErrRecordNotFound
+        }
+        return db
+    }
+    var* perr = db.runPreloads(tg)
+    if perr != "" {
+        return db.fail(perr)
+    }
+    var* ferr = db.afterFind(tg)
+    if ferr != "" {
+        return db.fail(ferr)
+    }
+    return db
+}
+
+fn (db *DB) afterFind(tg *target) string {
+    for i in 0..tg.count() {
+        var* m = modelAny(tg.schema, tg.elem(i))
+        if m != nil {
+            var* err = callAfterFind(db.session(), m)
+            if err != "" {
+                return err
+            }
+        }
+    }
+    return ""
+}
+
+fn (db *DB) prepareDest(dest any, conds []any) (*DB, *target) {
+    var* n = db.clone()
+    var* tg = parseTarget(dest)
+    if tg.err != "" {
+        n.Error = tg.err
+        return n, tg
+    }
+    if reflect.Kind(dest) != reflect.KindPointer {
+        n.Error = "orm: destination must be a pointer"
+        return n, tg
+    }
+    addConds(n, conds)
+    return n, tg
+}
+
+fn (db *DB) takeOne(dest any, conds []any, mode int) *DB {
+    if db.Error != "" {
+        return db
+    }
+    var* n, tg = db.prepareDest(dest, conds)
+    if n.Error != "" {
+        return n
+    }
+    n.st.limit = 1
+    if mode != 0 {
+        var* msch = n.scopeSchema(tg.schema)
+        var* col = ""
+        if msch.PK != nil {
+            col = msch.PK.Col
+        } else if len(msch.Fields) > 0 {
+            col = msch.Fields[0].Col
+        }
+        if col != "" {
+            n.st.orders = append(n.st.orders, quoteTable(n.tableName(msch)) + "." + quote(col) + (mode == 1 ? " ASC" : " DESC"))
+        }
+    }
+    return n.runFind(tg, true)
+}
+
+fn (db *DB) First(dest any, conds ...any) *DB {
+    return db.takeOne(dest, conds, 1)
+}
+
+fn (db *DB) Last(dest any, conds ...any) *DB {
+    return db.takeOne(dest, conds, 2)
+}
+
+fn (db *DB) Take(dest any, conds ...any) *DB {
+    return db.takeOne(dest, conds, 0)
+}
+
+fn (db *DB) Find(dest any, conds ...any) *DB {
+    if db.Error != "" {
+        return db
+    }
+    var* n, tg = db.prepareDest(dest, conds)
+    if n.Error != "" {
+        return n
+    }
+    return n.runFind(tg, false)
+}
+
+fn (db *DB) Count(dest *int64) *DB {
+    var* n = db.clone()
+    if n.Error != "" {
+        return n
+    }
+    var* q = ""
+    var* args []any = []
+    var* berr = ""
+    if len(n.st.groups) > 0 {
+        q, args, berr = n.buildSelect(nil, "1", true)
+        q = "SELECT count(*) FROM (" + q + ")"
+    } else {
+        var* col = "count(*)"
+        if len(n.st.selects) == 1 && n.st.distinct {
+            col = "count(DISTINCT " + n.st.selects[0] + ")"
+        }
+        q, args, berr = n.buildSelect(nil, col, true)
+    }
+    if berr != "" {
+        return n.fail(berr)
+    }
+    var* err = ""
+    var* rows, qerr = n.querySQL(q, args)
+    if qerr != "" {
+        return n.fail(qerr)
+    }
+    if rows.Next() {
+        err = rows.Scan(dest)
+    }
+    rows.Close()
+    if err != "" {
+        return n.fail(err)
+    }
+    return n
+}
+
+fn pluckRows(rows *sql.Rows, dest any) string {
+    var* err = ""
+    while rows.Next() {
+        var* v = rows.Values()[0]
+        switch d = dest.(type) {
+            case *[]string { *d = append(*d, toStr(v)) }
+            case *[]int { *d = append(*d, int(toInt64(v))) }
+            case *[]int64 { *d = append(*d, toInt64(v)) }
+            case *[]uint64 { *d = append(*d, uint64(toInt64(v))) }
+            case *[]float { *d = append(*d, toFloat(v)) }
+            case *[]bool { *d = append(*d, toInt64(v) != 0) }
+            case *[]any { *d = append(*d, v) }
+            default {
+                err = "orm: unsupported destination type " + reflect.TypeName(dest)
+                rows.Close()
+            }
+        }
+    }
+    if err != "" {
+        return err
+    }
+    return rows.Err()
+}
+
+fn (db *DB) Pluck(column string, dest any) *DB {
+    var* n = db.clone()
+    if n.Error != "" {
+        return n
+    }
+    var* q, args, berr = n.buildSelect(nil, column, false)
+    if berr != "" {
+        return n.fail(berr)
+    }
+    var* rows, err = n.querySQL(q, args)
+    if err != "" {
+        return n.fail(err)
+    }
+    var* perr = pluckRows(rows, dest)
+    if perr != "" {
+        return n.fail(perr)
+    }
+    return n
+}
+
+fn (db *DB) Scan(dest any) *DB {
+    var* n = db.clone()
+    if n.Error != "" {
+        return n
+    }
+    var* scalar = false
+    var* list = false
+    switch dest.(type) {
+        case *int, *int64, *uint64, *float, *bool, *string, *[]byte, *any { scalar = true }
+        case *[]string, *[]int, *[]int64, *[]uint64, *[]float, *[]bool, *[]any { list = true }
+    }
+    if scalar || list {
+        var* q = n.st.raw
+        var* args = n.st.rawArgs
+        if !n.st.isRaw {
+            var* berr = ""
+            q, args, berr = n.buildSelect(nil, "", false)
+            if berr != "" {
+                return n.fail(berr)
+            }
+        }
+        var* rows, err = n.querySQL(q, args)
+        if err != "" {
+            return n.fail(err)
+        }
+        if list {
+            var* perr = pluckRows(rows, dest)
+            if perr != "" {
+                return n.fail(perr)
+            }
+            return n
+        }
+        var* serr = ""
+        if rows.Next() {
+            serr = rows.Scan(dest)
+        }
+        rows.Close()
+        if serr != "" {
+            return n.fail(serr)
+        }
+        return n
+    }
+    var* tg = parseTarget(dest)
+    if tg.err != "" {
+        return n.fail(tg.err)
+    }
+    if reflect.Kind(dest) != reflect.KindPointer {
+        return n.fail("orm: destination must be a pointer")
+    }
+    return n.runFind(tg, false)
+}
