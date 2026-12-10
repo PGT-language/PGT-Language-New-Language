@@ -1,0 +1,264 @@
+package main
+
+#use (
+    "sqlite"
+    "fmt"
+    "orm"
+)
+
+var* trace []string = []
+
+struct Account {
+    ID int64
+    Owner string
+    Balance int
+    Loaded bool `orm:"-"`
+    CreatedAt int64
+    UpdatedAt int64
+    DeletedAt int64
+}
+
+fn note(what string) {
+    trace = append(trace, what)
+}
+
+fn flush() {
+    fmt.Println(trace)
+    trace = []
+}
+
+fn (a *Account) BeforeSave(tx *orm.DB) string {
+    note("BeforeSave")
+    return ""
+}
+
+fn (a *Account) AfterSave(tx *orm.DB) string {
+    note("AfterSave")
+    return ""
+}
+
+fn (a *Account) BeforeCreate(tx *orm.DB) string {
+    note("BeforeCreate")
+    if a.Owner == "forbidden" {
+        return "creation forbidden"
+    }
+    return ""
+}
+
+fn (a *Account) AfterCreate(tx *orm.DB) string {
+    note("AfterCreate")
+    if a.Owner == "boom" {
+        return "boom after create"
+    }
+    var* n int64
+    tx.Model(&Account{}).Count(&n)
+    note("rows visible in hook: " + n)
+    return ""
+}
+
+fn (a *Account) BeforeUpdate(tx *orm.DB) string {
+    note("BeforeUpdate")
+    if a.Owner == "locked" {
+        return "account locked"
+    }
+    return ""
+}
+
+fn (a *Account) AfterUpdate(tx *orm.DB) string {
+    note("AfterUpdate")
+    return ""
+}
+
+fn (a *Account) BeforeDelete(tx *orm.DB) string {
+    note("BeforeDelete")
+    if a.Owner == "protected" {
+        return "account protected"
+    }
+    return ""
+}
+
+fn (a *Account) AfterDelete(tx *orm.DB) string {
+    note("AfterDelete")
+    return ""
+}
+
+fn (a *Account) AfterFind(tx *orm.DB) string {
+    a.Loaded = true
+    note("AfterFind " + a.Owner)
+    return ""
+}
+
+fn count(db *orm.DB) int64 {
+    var* n int64
+    db.Model(&Account{}).Count(&n)
+    return n
+}
+
+fn countAll(db *orm.DB) int64 {
+    var* n int64
+    db.Unscoped().Model(&Account{}).Count(&n)
+    return n
+}
+
+fn owners(db *orm.DB) string {
+    var* names []string
+    db.Model(&Account{}).Order("id").Pluck("owner", &names)
+    return fmt.Sprint(names)
+}
+
+fn commitFn(tx *orm.DB) string {
+    tx.Create(&Account{Owner: "tx-ok"})
+    return ""
+}
+
+fn rollbackFn(tx *orm.DB) string {
+    tx.Create(&Account{Owner: "tx-bad"})
+    return "abort please"
+}
+
+fn innerFail(tx *orm.DB) string {
+    tx.Create(&Account{Owner: "inner-bad"})
+    return "inner failed"
+}
+
+fn innerOk(tx *orm.DB) string {
+    tx.Create(&Account{Owner: "inner-ok"})
+    return ""
+}
+
+fn outer(tx *orm.DB) string {
+    tx.Create(&Account{Owner: "outer-1"})
+    var* e = tx.Transaction(innerFail)
+    fmt.Println("inner error: ", e)
+    e = tx.Transaction(innerOk)
+    fmt.Println("inner ok error: [", e, "]")
+    tx.Create(&Account{Owner: "outer-2"})
+    return ""
+}
+
+fn outerFail(tx *orm.DB) string {
+    tx.Create(&Account{Owner: "o-a"})
+    tx.Transaction(innerOk)
+    return "outer failed"
+}
+
+fn constraintFail(tx *orm.DB) string {
+    var* r = tx.Exec("INSERT INTO nothing VALUES (1)")
+    return r.Error
+}
+
+fn main() {
+    var* db, err = orm.Open(sqlite.Open(":memory:"))
+    if err != "" {
+        fmt.Println("open: ", err)
+        return
+    }
+    fmt.Println("migrate: ", db.AutoMigrate(Account{}))
+
+    var* a = Account{Owner: "alice", Balance: 100}
+    var* r = db.Create(&a)
+    fmt.Println("create: ", r.Error == "", " ", a.ID, " ", a.CreatedAt > 0, " ", a.UpdatedAt > 0, " ", a.CreatedAt == a.UpdatedAt, " ", a.DeletedAt)
+    flush()
+
+    var* f = Account{Owner: "forbidden"}
+    fmt.Println("abort create: ", db.Create(&f).Error, " ", f.ID, " ", count(db))
+    flush()
+
+    var* batch = [Account{Owner: "b1"}, Account{Owner: "boom"}]
+    fmt.Println("batch rollback: ", db.Create(&batch).Error, " ", count(db), " ", owners(db))
+    flush()
+
+    db.Exec("UPDATE accounts SET updated_at = 1, created_at = 1")
+    var* u = db.Model(&a).Update("balance", 150)
+    fmt.Println("update: ", u.Error == "", " ", u.RowsAffected, " ", a.Balance)
+    flush()
+    var* fresh Account
+    db.First(&fresh, a.ID)
+    fmt.Println("updated_at bumped: ", fresh.UpdatedAt > 1, " ", fresh.CreatedAt, " ", fresh.Balance, " ", fresh.Loaded)
+    flush()
+
+    var* locked = Account{Owner: "locked", Balance: 5}
+    db.Create(&locked)
+    flush()
+    var* lu = db.Model(&locked).Update("balance", 6)
+    fmt.Println("abort update: ", lu.Error)
+    var* chk Account
+    db.First(&chk, locked.ID)
+    fmt.Println("balance kept: ", chk.Balance)
+    flush()
+    var* ls = db.Model(&locked).Updates(Account{Balance: 9})
+    fmt.Println("abort updates: ", ls.Error)
+    flush()
+
+    var* list []Account
+    db.Order("id").Find(&list)
+    fmt.Println("find: ", len(list), " ", list[0].Loaded, " ", list[1].Loaded)
+    flush()
+
+    var* prot = Account{Owner: "protected"}
+    db.Create(&prot)
+    flush()
+    var* pd = db.Delete(&prot)
+    fmt.Println("abort delete: ", pd.Error, " ", count(db))
+    flush()
+
+    var* d = db.Delete(&a)
+    fmt.Println("soft delete: ", d.Error == "", " ", d.RowsAffected, " ", count(db), " ", countAll(db))
+    flush()
+    var* gone Account
+    var* gr = db.First(&gone, a.ID)
+    fmt.Println("hidden: ", gr.Error)
+    flush()
+    var* seen Account
+    var* sr = db.Unscoped().First(&seen, a.ID)
+    fmt.Println("unscoped: ", sr.Error == "", " ", seen.Owner, " ", seen.DeletedAt > 0)
+    flush()
+    var* trash []Account
+    db.Unscoped().Where("deleted_at > 0").Find(&trash)
+    fmt.Println("trash: ", len(trash))
+    flush()
+    var* again = db.Delete(&a)
+    fmt.Println("delete twice: ", again.RowsAffected)
+    flush()
+    var* hard = db.Unscoped().Delete(&a)
+    fmt.Println("hard delete: ", hard.Error == "", " ", hard.RowsAffected, " ", countAll(db))
+    flush()
+    var* w = db.Where("owner = ?", "locked").Delete(&Account{})
+    fmt.Println("delete where: ", w.Error, " ", w.RowsAffected)
+    flush()
+    var* wu = db.Unscoped().Where("owner = ?", "locked").Delete(&Account{})
+    fmt.Println("unscoped delete where: ", wu.RowsAffected, " ", countAll(db))
+    flush()
+    var* up = db.Model(&Account{}).Where("owner = ?", "protected").Update("balance", 1)
+    fmt.Println("update soft-aware: ", up.RowsAffected)
+    flush()
+
+    fmt.Println("tx commit: ", db.Transaction(commitFn), " ", owners(db))
+    fmt.Println("tx rollback: ", db.Transaction(rollbackFn), " ", owners(db))
+    fmt.Println("tx sql error: ", db.Transaction(constraintFail))
+    fmt.Println("tx nested: ", db.Transaction(outer), " ", owners(db))
+    fmt.Println("tx outer fail: ", db.Transaction(outerFail), " ", owners(db))
+    flush()
+
+    var* tx = db.Begin()
+    fmt.Println("begin: ", tx.Error == "")
+    tx.Create(&Account{Owner: "manual-1"})
+    fmt.Println("inside tx: ", owners(tx))
+    var* rb = tx.Rollback()
+    fmt.Println("rollback: ", rb.Error == "", " ", owners(db))
+    var* tx2 = db.Begin()
+    tx2.Create(&Account{Owner: "manual-2"})
+    var* sp = tx2.Begin()
+    sp.Create(&Account{Owner: "manual-sp"})
+    sp.Rollback()
+    var* sp2 = tx2.Begin()
+    sp2.Create(&Account{Owner: "manual-sp2"})
+    sp2.Commit()
+    var* cm = tx2.Commit()
+    fmt.Println("commit: ", cm.Error == "", " ", owners(db))
+    fmt.Println("commit twice: ", tx2.Commit().Error != "")
+    flush()
+    fmt.Println("close: ", db.Close())
+}
+
+return 0
