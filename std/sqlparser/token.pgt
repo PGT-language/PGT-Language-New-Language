@@ -1,0 +1,40 @@
+package sqlparser
+
+const (
+    TokEOF = iota
+    TokIdent
+    TokNumber
+    TokString
+    TokPunct
+    TokParam
+)
+
+struct Token {
+    Kind int
+    Text string
+    Line int
+    Col int
+    Int int64
+    Float float
+    IsFloat bool
+    Quoted bool
+}
+
+fn KindName(k int) string {
+    switch k {
+        case TokEOF { return "end of input" }
+        case TokIdent { return "identifier" }
+        case TokNumber { return "number" }
+        case TokString { return "string" }
+        case TokPunct { return "symbol" }
+        case TokParam { return "parameter" }
+    }
+    return "token"
+}
+
+fn isKeyword(t Token, word string) bool {
+    if t.Kind != TokIdent || t.Quoted {
+        return false
+    }
+    return upper(t.Text) == word
+}
