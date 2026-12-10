@@ -1,0 +1,987 @@
+package lexer
+
+#use (
+    "compiler/token"
+    "strings"
+)
+
+const (
+    partText = iota
+    partExpr
+    partStmt
+    partComment
+)
+
+const (
+    frameRoot = iota
+    frameIf
+    frameFor
+)
+
+struct part {
+    kind int
+    text string
+    line int
+    col int
+    innerLine int
+    innerCol int
+    trimBefore bool
+    trimAfter bool
+}
+
+struct frame {
+    kind int
+    line int
+    col int
+    hasElse bool
+    names []string
+}
+
+struct emitter {
+    out []token.Token
+    acc string
+    frames []*frame
+    err Error
+    failed bool
+    raw bool
+}
+
+fn isBlank(c char) bool {
+    return c == ' ' || c == '\t' || c == '\r'
+}
+
+fn isSpace(c char) bool {
+    return isBlank(c) || c == '\n'
+}
+
+fn identChar(c char) bool {
+    return isAlnum(c) || c == '_'
+}
+
+fn allBlank(s string, from int) bool {
+    var* i = from
+    while i < len(s) {
+        if !isBlank(s[i]) {
+            return false
+        }
+        i++
+    }
+    return true
+}
+
+fn trimSpaces(s string) string {
+    var* b = 0
+    var* e = len(s)
+    while b < e && isSpace(s[b]) {
+        b++
+    }
+    while e > b && isSpace(s[e - 1]) {
+        e--
+    }
+    return s[b:e]
+}
+
+fn isTag(parts []*part, i int) bool {
+    return parts[i].kind == partStmt || parts[i].kind == partComment
+}
+
+fn lastNewline(s string) int {
+    var* i = len(s) - 1
+    while i >= 0 {
+        if s[i] == '\n' {
+            return i
+        }
+        i--
+    }
+    return -1
+}
+
+fn blockIndent(body string) int {
+    var* best = -1
+    var* n = len(body)
+    var* pos = 0
+    while pos < n && body[pos] != '\n' {
+        pos++
+    }
+    while pos < n {
+        var* start = pos + 1
+        var* end = start
+        while end < n && body[end] != '\n' {
+            end++
+        }
+        var* k = 0
+        while start + k < end && (body[start + k] == ' ' || body[start + k] == '\t') {
+            k++
+        }
+        if start + k < end && body[start + k] != '\r' && (best < 0 || k < best) {
+            best = k
+        }
+        pos = end
+    }
+    if best < 0 {
+        return 0
+    }
+    return best
+}
+
+fn dedent(s string, indent int) string {
+    var* b = strings.Builder{}
+    var* i = 0
+    var* segStart = 0
+    while i < len(s) {
+        var* c = s[i]
+        i++
+        if c == '\n' {
+            b.Write(s[segStart:i])
+            var* k = 0
+            while k < indent && i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+                i++
+                k++
+            }
+            segStart = i
+        }
+    }
+    b.Write(s[segStart:len(s)])
+    return b.String()
+}
+
+fn trimTrailingSpaces(s string) string {
+    var* e = len(s)
+    while e > 0 && isSpace(s[e - 1]) {
+        e--
+    }
+    return s[0:e]
+}
+
+fn trimTrailingBlanks(s string) string {
+    var* e = len(s)
+    while e > 0 && isBlank(s[e - 1]) {
+        e--
+    }
+    return s[0:e]
+}
+
+fn trimLeadingSpaces(s string) string {
+    var* k = 0
+    while k < len(s) && isSpace(s[k]) {
+        k++
+    }
+    return s[k:len(s)]
+}
+
+fn (l *Lexer) atHtmlBlock(out []token.Token) bool {
+    if l.pos + 4 > len(l.src) || l.src[l.pos:l.pos + 4] != "html" {
+        return false
+    }
+    if l.pos + 4 < len(l.src) && identChar(l.src[l.pos + 4]) {
+        return false
+    }
+    if len(out) > 0 {
+        var* k = out[len(out) - 1].Kind
+        if k == token.Dot || k == token.KwStruct || k == token.KwInterface || k == token.KwFn {
+            return false
+        }
+    }
+    var* p = l.pos + 4
+    while p < len(l.src) && (l.src[p] == ' ' || l.src[p] == '\t') {
+        p++
+    }
+    return p < len(l.src) && l.src[p] == '{'
+}
+
+fn (l *Lexer) scanTag(opener char) *part {
+    var* pt = &part{}
+    var* closer = opener
+    if opener == '{' {
+        closer = '}'
+    }
+    pt.kind = partComment
+    if opener == '{' {
+        pt.kind = partExpr
+    } else if opener == '%' {
+        pt.kind = partStmt
+    }
+    pt.line = l.line
+    pt.col = l.col
+    l.advance()
+    l.advance()
+    if l.peek(0) == '-' {
+        pt.trimBefore = true
+        l.advance()
+    }
+    pt.innerLine = l.line
+    pt.innerCol = l.col
+    var* start = l.pos
+    var* braces = 0
+    while true {
+        if l.atEnd() {
+            l.fail("unterminated '{" + string(opener) + "' in html block", pt.line, pt.col)
+            return pt
+        }
+        var* c = l.peek(0)
+        if pt.kind != partComment && braces > 0 {
+            if c == '{' {
+                braces++
+            } else if c == '}' {
+                braces--
+            }
+            l.advance()
+            continue
+        }
+        if pt.kind != partComment && c == '{' {
+            braces++
+            l.advance()
+            continue
+        }
+        if pt.kind != partComment && (c == '"' || c == '\'' || c == '`') {
+            l.advance()
+            while !l.atEnd() && l.peek(0) != c && (c == '`' || l.peek(0) != '\n') {
+                if l.peek(0) == '\\' && c != '`' {
+                    l.advance()
+                }
+                if !l.atEnd() {
+                    l.advance()
+                }
+            }
+            if !l.atEnd() && l.peek(0) == c {
+                l.advance()
+            }
+            continue
+        }
+        if c == '-' && l.peek(1) == closer && l.peek(2) == '}' {
+            pt.text = l.src[start:l.pos]
+            pt.trimAfter = true
+            l.advance()
+            l.advance()
+            l.advance()
+            return pt
+        }
+        if c == closer && l.peek(1) == '}' {
+            pt.text = l.src[start:l.pos]
+            l.advance()
+            l.advance()
+            return pt
+        }
+        l.advance()
+    }
+    return pt
+}
+
+fn (l *Lexer) endRawAt() int {
+    var* p = l.pos + 2
+    if p < len(l.src) && l.src[p] == '-' {
+        p++
+    }
+    while p < len(l.src) && isSpace(l.src[p]) {
+        p++
+    }
+    if p + 6 > len(l.src) || l.src[p:p + 6] != "endraw" {
+        return 0
+    }
+    p += 6
+    while p < len(l.src) && isSpace(l.src[p]) {
+        p++
+    }
+    if p < len(l.src) && l.src[p] == '-' {
+        p++
+    }
+    if p + 2 > len(l.src) || l.src[p:p + 2] != "%}" {
+        return 0
+    }
+    return p + 2
+}
+
+fn textPart(l *Lexer, start int, end int, line int, col int) *part {
+    return &part{kind: partText, text: l.src[start:end], line: line, col: col}
+}
+
+fn (l *Lexer) lexHtml(out []token.Token, line int, col int) []token.Token {
+    while l.peek(0) != '{' {
+        l.advance()
+    }
+    l.advance()
+    var* bodyStart = l.pos
+    var* parts = make([]*part, 0, 16)
+    var* textStart = l.pos
+    var* textLine = l.line
+    var* textCol = l.col
+    var* depth = 0
+    var* endLine = 0
+    var* endCol = 0
+    var* bodyEnd = 0
+    while true {
+        if l.atEnd() {
+            l.fail("unterminated html block", line, col)
+            return out
+        }
+        var* c = l.peek(0)
+        if c == '{' && (l.peek(1) == '{' || l.peek(1) == '%' || l.peek(1) == '#') {
+            if l.pos > textStart {
+                parts = append(parts, textPart(l, textStart, l.pos, textLine, textCol))
+            }
+            var* tag = l.scanTag(l.peek(1))
+            if l.failed {
+                return out
+            }
+            parts = append(parts, tag)
+            if tag.kind == partStmt && trimSpaces(tag.text) == "raw" {
+                tag.kind = partComment
+                textStart = l.pos
+                textLine = l.line
+                textCol = l.col
+                while true {
+                    if l.atEnd() {
+                        l.fail("'{% raw %}' is not closed in html block", tag.line, tag.col)
+                        return out
+                    }
+                    if l.peek(0) == '{' && l.peek(1) == '%' {
+                        var* end = l.endRawAt()
+                        if end > 0 {
+                            if l.pos > textStart {
+                                parts = append(parts, textPart(l, textStart, l.pos, textLine, textCol))
+                            }
+                            var* closing = &part{kind: partComment, line: l.line, col: l.col}
+                            while l.pos < end {
+                                l.advance()
+                            }
+                            parts = append(parts, closing)
+                            break
+                        }
+                    }
+                    l.advance()
+                }
+            }
+            textStart = l.pos
+            textLine = l.line
+            textCol = l.col
+            continue
+        }
+        if c == '{' {
+            depth++
+        } else if c == '}' {
+            if depth == 0 {
+                bodyEnd = l.pos
+                endLine = l.line
+                endCol = l.col
+                l.advance()
+                break
+            }
+            depth--
+        }
+        l.advance()
+    }
+    if bodyEnd > textStart {
+        parts = append(parts, textPart(l, textStart, bodyEnd, textLine, textCol))
+    }
+
+    var* indent = blockIndent(l.src[bodyStart:bodyEnd])
+    for p in parts {
+        if p.kind == partText {
+            p.text = dedent(p.text, indent)
+        }
+    }
+
+    var* i = 0
+    while i < len(parts) {
+        if isTag(parts, i) && i > 0 && parts[i - 1].kind == partText {
+            var* prev = parts[i - 1].text
+            var* nl = lastNewline(prev)
+            if nl >= 0 {
+                if allBlank(prev, nl + 1) {
+                    parts[i - 1].text = prev[0:nl + 1]
+                }
+            } else if allBlank(prev, 0) && (i == 1 || isTag(parts, i - 2)) {
+                parts[i - 1].text = ""
+            }
+        }
+        i++
+    }
+    i = 0
+    while i < len(parts) {
+        if parts[i].kind != partText {
+            if parts[i].trimBefore && i > 0 && parts[i - 1].kind == partText {
+                parts[i - 1].text = trimTrailingSpaces(parts[i - 1].text)
+            }
+            if i + 1 < len(parts) && parts[i + 1].kind == partText {
+                var* next = parts[i + 1].text
+                if parts[i].trimAfter {
+                    parts[i + 1].text = trimLeadingSpaces(next)
+                } else if isTag(parts, i) {
+                    if len(next) >= 1 && next[0] == '\n' {
+                        parts[i + 1].text = next[1:len(next)]
+                    } else if len(next) >= 2 && next[0] == '\r' && next[1] == '\n' {
+                        parts[i + 1].text = next[2:len(next)]
+                    }
+                }
+            }
+        }
+        i++
+    }
+    if len(parts) > 0 && parts[0].kind == partText {
+        var* first = parts[0].text
+        var* k = 0
+        while k < len(first) && isBlank(first[k]) {
+            k++
+        }
+        if k < len(first) && first[k] == '\n' {
+            k++
+        }
+        parts[0].text = first[k:len(first)]
+    }
+    if len(parts) > 0 && parts[len(parts) - 1].kind == partText {
+        var* last = trimTrailingBlanks(parts[len(parts) - 1].text)
+        if len(last) > 0 && last[len(last) - 1] == '\n' {
+            last = last[0:len(last) - 1]
+        }
+        parts[len(parts) - 1].text = last
+    }
+
+    var* em = &emitter{out: out, acc: "$html" + str(line) + "_" + str(col)}
+    em.frames = append(em.frames, &frame{kind: frameRoot})
+    em.start(line, col)
+    for p in parts {
+        if em.failed {
+            break
+        }
+        if p.kind == partText {
+            em.text(p)
+        } else if p.kind == partExpr {
+            em.expr(p)
+        } else if p.kind == partStmt {
+            em.stmt(p)
+        }
+    }
+    if !em.failed {
+        em.finish(endLine, endCol)
+    }
+    if em.failed {
+        l.fail(em.err.Msg, em.err.Line, em.err.Col)
+        return out
+    }
+    return em.out
+}
+
+fn (e *emitter) fail(msg string, line int, col int) {
+    if !e.failed {
+        e.failed = true
+        e.err = Error{Msg: msg, Line: line, Col: col}
+    }
+}
+
+fn (e *emitter) push(kind int, text string, line int, col int) {
+    e.out = append(e.out, token.Token{Kind: kind, Text: text, Line: line, Col: col})
+}
+
+fn (e *emitter) appendAll(t []token.Token) {
+    for k in t {
+        e.out = append(e.out, k)
+    }
+}
+
+fn (e *emitter) open(kind int, p *part) {
+    e.frames = append(e.frames, &frame{kind: kind, line: p.line, col: p.col})
+}
+
+fn (e *emitter) start(line int, col int) {
+    e.push(token.KwHtml, "html", line, col)
+    e.push(token.LBrace, "{", line, col)
+    e.push(token.KwVar, "var*", line, col)
+    e.push(token.Ident, e.acc, line, col)
+    e.push(token.Assign, "=", line, col)
+    e.push(token.String, "", line, col)
+    e.push(token.Semi, ";", line, col)
+}
+
+fn (e *emitter) finish(line int, col int) {
+    if len(e.frames) > 1 {
+        var* f = e.frames[len(e.frames) - 1]
+        var* name = "for"
+        if f.kind == frameIf {
+            name = "if"
+        }
+        e.fail("'{% " + name + " %}' is not closed in html block", f.line, f.col)
+        return
+    }
+    e.out = append(e.out, token.Token{Kind: token.RBrace, Text: "}", Line: line, Col: col, EndLine: line})
+}
+
+fn (e *emitter) text(p *part) {
+    if len(p.text) == 0 {
+        return
+    }
+    e.push(token.Ident, e.acc, p.line, p.col)
+    e.push(token.PlusAssign, "+=", p.line, p.col)
+    e.push(token.String, p.text, p.line, p.col)
+    e.push(token.Semi, ";", p.line, p.col)
+}
+
+fn (e *emitter) lexTag(p *part) []token.Token {
+    var* toks, err = tokenizeAt(p.text, p.innerLine, p.innerCol)
+    if err.Msg != "" {
+        e.fail(err.Msg, err.Line, err.Col)
+        return nil
+    }
+    return toks[0:len(toks) - 1]
+}
+
+fn words(t []token.Token) []token.Token {
+    var* r = make([]token.Token, 0, len(t))
+    var* i = 0
+    while i < len(t) {
+        var* k = t[i]
+        if k.Kind == token.Ident && (i == 0 || t[i - 1].Kind != token.Dot) {
+            if k.Text == "and" {
+                k.Kind = token.AndAnd
+            } else if k.Text == "or" {
+                k.Kind = token.OrOr
+            } else if k.Text == "not" {
+                k.Kind = token.Bang
+            }
+        }
+        r = append(r, k)
+        i++
+    }
+    return r
+}
+
+fn splitAt(t []token.Token, sep int) [][]token.Token {
+    var* segs = make([][]token.Token, 0, 4)
+    var* cur = make([]token.Token, 0, len(t))
+    var* depth = 0
+    for k in t {
+        if k.Kind == token.LParen || k.Kind == token.LBracket || k.Kind == token.LBrace {
+            depth++
+        } else if k.Kind == token.RParen || k.Kind == token.RBracket || k.Kind == token.RBrace {
+            depth--
+        }
+        if k.Kind == sep && depth == 0 {
+            segs = append(segs, cur)
+            cur = make([]token.Token, 0, len(t))
+            continue
+        }
+        cur = append(cur, k)
+    }
+    segs = append(segs, cur)
+    return segs
+}
+
+fn closingParen(t []token.Token, open int) int {
+    var* depth = 0
+    var* i = open
+    while i < len(t) {
+        if t[i].Kind == token.LParen {
+            depth++
+        } else if t[i].Kind == token.RParen {
+            depth--
+            if depth == 0 {
+                return i
+            }
+        }
+        i++
+    }
+    return len(t)
+}
+
+fn (e *emitter) top(kind int, word string, p *part) *frame {
+    var* f = e.frames[len(e.frames) - 1]
+    if f.kind == kind {
+        return f
+    }
+    var* want = "for"
+    if kind == frameIf {
+        want = "if"
+    }
+    var* msg = "'" + word + "' without '" + want + "'"
+    if f.kind != frameRoot {
+        var* expected = "endfor"
+        if f.kind == frameIf {
+            expected = "endif"
+        }
+        msg += " (expected '" + expected + "')"
+    }
+    e.fail(msg + " in html block", p.line, p.col)
+    return nil
+}
+
+fn (e *emitter) need(t []token.Token, msg string, p *part) bool {
+    if len(t) == 0 {
+        e.fail(msg, p.line, p.col)
+        return false
+    }
+    return true
+}
+
+fn (e *emitter) noArgs(t []token.Token, word string) bool {
+    if len(t) > 0 {
+        e.fail("unexpected " + token.Name(t[0].Kind) + " after '" + word + "' in html block", t[0].Line, t[0].Col)
+        return false
+    }
+    return true
+}
+
+fn wrapStr(v []token.Token) []token.Token {
+    var* line = 0
+    var* col = 0
+    if len(v) > 0 {
+        line = v[0].Line
+        col = v[0].Col
+    }
+    var* r = make([]token.Token, 0, len(v) + 5)
+    r = append(r, token.Token{Kind: token.LParen, Text: "(", Line: line, Col: col})
+    r = append(r, token.Token{Kind: token.String, Text: "", Line: line, Col: col})
+    r = append(r, token.Token{Kind: token.Plus, Text: "+", Line: line, Col: col})
+    r = append(r, token.Token{Kind: token.LParen, Text: "(", Line: line, Col: col})
+    for k in v {
+        r = append(r, k)
+    }
+    r = append(r, token.Token{Kind: token.RParen, Text: ")", Line: line, Col: col})
+    r = append(r, token.Token{Kind: token.RParen, Text: ")", Line: line, Col: col})
+    return r
+}
+
+fn htmlCall(fname string, args [][]token.Token, line int, col int) []token.Token {
+    var* r = make([]token.Token, 0, 16)
+    r = append(r, token.Token{Kind: token.Ident, Text: "html", Line: line, Col: col})
+    r = append(r, token.Token{Kind: token.Dot, Text: ".", Line: line, Col: col})
+    r = append(r, token.Token{Kind: token.Ident, Text: fname, Line: line, Col: col})
+    r = append(r, token.Token{Kind: token.LParen, Text: "(", Line: line, Col: col})
+    var* i = 0
+    while i < len(args) {
+        if i > 0 {
+            r = append(r, token.Token{Kind: token.Comma, Text: ",", Line: line, Col: col})
+        }
+        for k in args[i] {
+            r = append(r, k)
+        }
+        i++
+    }
+    r = append(r, token.Token{Kind: token.RParen, Text: ")", Line: line, Col: col})
+    return r
+}
+
+fn oneArg(a []token.Token) [][]token.Token {
+    var* r = make([][]token.Token, 0, 1)
+    r = append(r, a)
+    return r
+}
+
+fn (e *emitter) arity(args [][]token.Token, lo int, hi int, name token.Token) bool {
+    if len(args) >= lo && len(args) <= hi {
+        return true
+    }
+    var* want = str(lo)
+    if lo != hi {
+        want = str(lo) + " or " + str(hi)
+    }
+    var* plural = "s"
+    if hi == 1 {
+        plural = ""
+    }
+    e.fail("filter '" + name.Text + "' takes " + want + " argument" + plural + ", got " + str(len(args)), name.Line, name.Col)
+    return false
+}
+
+fn unaryFilter(n string) string {
+    switch n {
+        case "upper" { return "Upper" }
+        case "lower" { return "Lower" }
+        case "trim" { return "Trim" }
+        case "capitalize" { return "Capitalize" }
+        case "title" { return "Title" }
+    }
+    return ""
+}
+
+fn (e *emitter) filter(v []token.Token, seg []token.Token, p *part) []token.Token {
+    if len(seg) == 0 || seg[0].Kind != token.Ident {
+        var* fl = p.line
+        var* fc = p.col
+        if len(seg) > 0 {
+            fl = seg[0].Line
+            fc = seg[0].Col
+        }
+        e.fail("expected a filter name after '|' in html block", fl, fc)
+        return nil
+    }
+    var* name = seg[0]
+    var* args = make([][]token.Token, 0, 2)
+    if len(seg) > 1 {
+        if seg[1].Kind != token.LParen || seg[len(seg) - 1].Kind != token.RParen {
+            e.fail("unexpected " + token.Name(seg[1].Kind) + " after filter '" + name.Text + "'", seg[1].Line, seg[1].Col)
+            return nil
+        }
+        var* inner = seg[2:len(seg) - 1]
+        if len(inner) > 0 {
+            args = splitAt(inner, token.Comma)
+        }
+        for a in args {
+            if len(a) == 0 {
+                e.fail("empty argument of filter '" + name.Text + "'", name.Line, name.Col)
+                return nil
+            }
+        }
+    }
+    var* line = name.Line
+    var* col = name.Col
+    var* n = name.Text
+    if n == "safe" {
+        if !e.arity(args, 0, 0, name) {
+            return nil
+        }
+        e.raw = true
+        return v
+    }
+    if n == "escape" || n == "e" {
+        if !e.arity(args, 0, 0, name) {
+            return nil
+        }
+        e.raw = true
+        return htmlCall("Escape", oneArg(wrapStr(v)), line, col)
+    }
+    var* ufn = unaryFilter(n)
+    if len(ufn) > 0 {
+        if !e.arity(args, 0, 0, name) {
+            return nil
+        }
+        return htmlCall(ufn, oneArg(wrapStr(v)), line, col)
+    }
+    if n == "replace" {
+        if !e.arity(args, 2, 2, name) {
+            return nil
+        }
+        var* all = oneArg(wrapStr(v))
+        all = append(all, args[0])
+        all = append(all, args[1])
+        return htmlCall("Replace", all, line, col)
+    }
+    if n == "join" {
+        if !e.arity(args, 0, 1, name) {
+            return nil
+        }
+        var* sep = make([]token.Token, 0, 1)
+        if len(args) > 0 {
+            sep = args[0]
+        } else {
+            sep = append(sep, token.Token{Kind: token.String, Text: "", Line: line, Col: col})
+        }
+        var* all = oneArg(v)
+        all = append(all, sep)
+        return htmlCall("Join", all, line, col)
+    }
+    if n == "truncate" {
+        if !e.arity(args, 1, 1, name) {
+            return nil
+        }
+        var* all = oneArg(wrapStr(v))
+        all = append(all, args[0])
+        return htmlCall("Truncate", all, line, col)
+    }
+    if n == "length" || n == "count" {
+        if !e.arity(args, 0, 0, name) {
+            return nil
+        }
+        var* r = make([]token.Token, 0, len(v) + 3)
+        r = append(r, token.Token{Kind: token.Ident, Text: "len", Line: line, Col: col})
+        r = append(r, token.Token{Kind: token.LParen, Text: "(", Line: line, Col: col})
+        for k in v {
+            r = append(r, k)
+        }
+        r = append(r, token.Token{Kind: token.RParen, Text: ")", Line: line, Col: col})
+        return r
+    }
+    if n == "string" {
+        if !e.arity(args, 0, 0, name) {
+            return nil
+        }
+        return wrapStr(v)
+    }
+    e.fail("unknown filter '" + n + "' in html block; known filters: safe, escape, e, upper, lower, trim, capitalize, title, replace, join, truncate, length, count, string", line, col)
+    return nil
+}
+
+fn (e *emitter) expr(p *part) {
+    var* t = words(e.lexTag(p))
+    if e.failed {
+        return
+    }
+    if len(t) == 0 {
+        e.fail("empty '{{ }}' in html block", p.line, p.col)
+        return
+    }
+    var* segs = splitAt(t, token.Pipe)
+    if len(segs[0]) == 0 {
+        e.fail("missing value before '|' in html block", p.line, p.col)
+        return
+    }
+    var* v = segs[0]
+    e.raw = false
+    var* i = 1
+    while i < len(segs) {
+        v = e.filter(v, segs[i], p)
+        if e.failed {
+            return
+        }
+        i++
+    }
+    if !e.raw {
+        v = htmlCall("Escape", oneArg(wrapStr(v)), p.line, p.col)
+    } else {
+        v = wrapStr(v)
+    }
+    e.push(token.Ident, e.acc, p.line, p.col)
+    e.push(token.PlusAssign, "+=", p.line, p.col)
+    e.appendAll(v)
+    e.push(token.Semi, ";", p.line, p.col)
+}
+
+fn (e *emitter) stmt(p *part) {
+    var* t = e.lexTag(p)
+    if e.failed {
+        return
+    }
+    if len(t) == 0 {
+        e.fail("empty '{% %}' in html block", p.line, p.col)
+        return
+    }
+    var* head = t[0]
+    var* rest = t[1:len(t)]
+    var* word = head.Text
+    if head.Kind == token.KwIf {
+        if !e.need(rest, "'if' needs a condition", p) {
+            return
+        }
+        e.push(token.KwIf, "if", p.line, p.col)
+        e.appendAll(words(rest))
+        e.push(token.LBrace, "{", p.line, p.col)
+        e.open(frameIf, p)
+    } else if head.Kind == token.Ident && word == "elif" {
+        var* f = e.top(frameIf, "elif", p)
+        if e.failed {
+            return
+        }
+        if f.hasElse {
+            e.fail("'elif' after 'else' in html block", p.line, p.col)
+            return
+        }
+        if !e.need(rest, "'elif' needs a condition", p) {
+            return
+        }
+        f.names = make([]string, 0, 4)
+        e.push(token.RBrace, "}", p.line, p.col)
+        e.push(token.KwElse, "else", p.line, p.col)
+        e.push(token.KwIf, "if", p.line, p.col)
+        e.appendAll(words(rest))
+        e.push(token.LBrace, "{", p.line, p.col)
+    } else if head.Kind == token.KwElse {
+        if e.frames[len(e.frames) - 1].kind == frameFor {
+            e.fail("'else' inside 'for' is not supported in html block", p.line, p.col)
+            return
+        }
+        var* f = e.top(frameIf, "else", p)
+        if e.failed {
+            return
+        }
+        if f.hasElse {
+            e.fail("second 'else' in html block", p.line, p.col)
+            return
+        }
+        if !e.noArgs(rest, "else") {
+            return
+        }
+        f.hasElse = true
+        f.names = make([]string, 0, 4)
+        e.push(token.RBrace, "}", p.line, p.col)
+        e.push(token.KwElse, "else", p.line, p.col)
+        e.push(token.LBrace, "{", p.line, p.col)
+    } else if head.Kind == token.Ident && (word == "endif" || word == "endfor") {
+        var* want = frameFor
+        if word == "endif" {
+            want = frameIf
+        }
+        e.top(want, word, p)
+        if e.failed {
+            return
+        }
+        if !e.noArgs(rest, word) {
+            return
+        }
+        e.frames = e.frames[0:len(e.frames) - 1]
+        e.push(token.RBrace, "}", p.line, p.col)
+    } else if head.Kind == token.KwFor {
+        e.forLoop(rest, p)
+    } else if head.Kind == token.Ident && word == "set" {
+        e.set(rest, p)
+    } else if head.Kind == token.Ident && word == "endraw" {
+        e.fail("'endraw' without 'raw' in html block", p.line, p.col)
+    } else {
+        e.fail("unknown tag '" + word + "' in html block; expected if, elif, else, endif, for, endfor, set or raw", p.line, p.col)
+    }
+}
+
+fn (e *emitter) forLoop(rest []token.Token, p *part) {
+    var* inAt = 0
+    while inAt < len(rest) && rest[in].Kind != token.KwIn {
+        inAt++
+    }
+    if inAt == len(rest) || inAt == 0 {
+        e.fail("expected 'for name inAt items' inAt html block", p.line, p.col)
+        return
+    }
+    var* head = rest[0:inAt + 1]
+    var* iter = words(rest[inAt + 1:len(rest)])
+    if !e.need(iter, "'for' needs something to iterate over", p) {
+        return
+    }
+    if len(iter) >= 3 && iter[0].Kind == token.Ident && iter[0].Text == "range" && iter[1].Kind == token.LParen && closingParen(iter, 1) == len(iter) - 1 {
+        var* inner = iter[2:len(iter) - 1]
+        var* args = make([][]token.Token, 0, 2)
+        if len(inner) > 0 {
+            args = splitAt(inner, token.Comma)
+        }
+        if len(args) == 0 || len(args) > 2 {
+            e.fail("range() takes 1 or 2 arguments in html block", iter[0].Line, iter[0].Col)
+            return
+        }
+        var* r = make([]token.Token, 0, len(iter) + 2)
+        if len(args) == 1 {
+            r = append(r, token.Token{Kind: token.Int, Text: "0", Line: iter[0].Line, Col: iter[0].Col})
+        } else {
+            for k in args[0] {
+                r = append(r, k)
+            }
+        }
+        r = append(r, token.Token{Kind: token.DotDot, Text: "..", Line: iter[0].Line, Col: iter[0].Col})
+        for k in args[len(args) - 1] {
+            r = append(r, k)
+        }
+        iter = r
+    }
+    e.push(token.KwFor, "for", p.line, p.col)
+    e.appendAll(head)
+    e.appendAll(iter)
+    e.push(token.LBrace, "{", p.line, p.col)
+    e.open(frameFor, p)
+}
+
+fn (e *emitter) set(rest []token.Token, p *part) {
+    if len(rest) < 3 || rest[0].Kind != token.Ident || rest[1].Kind != token.Assign {
+        e.fail("expected 'set name = value' in html block", p.line, p.col)
+        return
+    }
+    var* name = rest[0]
+    var* f = e.frames[len(e.frames) - 1]
+    var* known = false
+    for n in f.names {
+        if n == name.Text {
+            known = true
+        }
+    }
+    if !known {
+        e.push(token.KwVar, "var*", p.line, p.col)
+        f.names = append(f.names, name.Text)
+    }
+    e.out = append(e.out, name)
+    e.out = append(e.out, rest[1])
+    e.appendAll(words(rest[2:len(rest)]))
+    e.push(token.Semi, ";", p.line, p.col)
+}
