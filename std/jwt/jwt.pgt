@@ -1,0 +1,175 @@
+package jwt
+
+#use (
+    "crypto/hmac"
+    "strings"
+    "base64"
+    "crypto"
+    "json"
+    "time"
+)
+
+const HS256 = "HS256"
+
+const ErrMalformed = "jwt: token is malformed"
+const ErrSignature = "jwt: signature is invalid"
+const ErrAlgorithm = "jwt: unexpected signing algorithm"
+const ErrExpired = "jwt: token is expired"
+const ErrNotValidYet = "jwt: token is not valid yet"
+const ErrIssuedInFuture = "jwt: token used before issued"
+const ErrEmptySecret = "jwt: secret is empty"
+
+var* Leeway int64 = 0
+
+struct RegisteredClaims {
+    Issuer string `json:"iss,omitempty"`
+    Subject string `json:"sub,omitempty"`
+    Audience string `json:"aud,omitempty"`
+    ExpiresAt int64 `json:"exp,omitempty"`
+    NotBefore int64 `json:"nbf,omitempty"`
+    IssuedAt int64 `json:"iat,omitempty"`
+    ID string `json:"jti,omitempty"`
+}
+
+fn signature(input string, secret string) string {
+    return base64.URLEncode(hmac.SHA256String(secret, input))
+}
+
+fn Sign(claims any, secret string) (string, string) {
+    return SignWith(HS256, claims, secret)
+}
+
+fn SignWith(alg string, claims any, secret string) (string, string) {
+    if alg != HS256 {
+        return "", ErrAlgorithm + ": " + alg + " is not supported"
+    }
+    if secret == "" {
+        return "", ErrEmptySecret
+    }
+    var* payload, err = json.Marshal(claims)
+    if err != "" {
+        return "", "jwt: " + err
+    }
+    var* input = base64.URLEncodeString("{\"alg\":\"" + alg + "\",\"typ\":\"JWT\"}") + "." + base64.URLEncodeString(payload)
+    return input + "." + signature(input, secret), ""
+}
+
+fn split(token string) ([]string, string) {
+    var* parts = strings.Split(token, ".")
+    if len(parts) != 3 || parts[0] == "" || parts[1] == "" {
+        return parts, ErrMalformed
+    }
+    return parts, ""
+}
+
+fn decodePart(part string) (*json.Value, string, string) {
+    var* raw, err = base64.URLDecodeString(part)
+    if err != "" {
+        return nil, "", ErrMalformed + ": " + err
+    }
+    var* v, jerr = json.Parse(raw)
+    if jerr != "" || v.Kind() != json.Object {
+        return nil, "", ErrMalformed + ": invalid JSON"
+    }
+    return v, raw, ""
+}
+
+fn Decode(token string) (*json.Value, *json.Value, string) {
+    var* parts, err = split(token)
+    if err != "" {
+        return nil, nil, err
+    }
+    var* header, _, herr = decodePart(parts[0])
+    if herr != "" {
+        return nil, nil, herr
+    }
+    var* payload, _, perr = decodePart(parts[1])
+    if perr != "" {
+        return nil, nil, perr
+    }
+    return header, payload, ""
+}
+
+fn numberClaim(v *json.Value, name string) (int64, bool, string) {
+    if !v.Has(name) {
+        return 0, false, ""
+    }
+    var* c = v.Get(name)
+    if c.Kind() != json.Number {
+        return 0, false, ErrMalformed + ": claim " + name + " must be a number"
+    }
+    return int64(c.Float()), true, ""
+}
+
+fn Verify(token string, secret string) (*json.Value, string) {
+    if secret == "" {
+        return nil, ErrEmptySecret
+    }
+    var* parts, err = split(token)
+    if err != "" {
+        return nil, err
+    }
+    var* header, _, herr = decodePart(parts[0])
+    if herr != "" {
+        return nil, herr
+    }
+    if header.Get("alg").String() != HS256 {
+        return nil, ErrAlgorithm
+    }
+    var* got, serr = base64.URLDecode(parts[2])
+    if serr != "" {
+        return nil, ErrSignature
+    }
+    if !crypto.Equal(got, hmac.SHA256String(secret, parts[0] + "." + parts[1])) {
+        return nil, ErrSignature
+    }
+    var* payload, _, perr = decodePart(parts[1])
+    if perr != "" {
+        return nil, perr
+    }
+    var* now = time.Now()
+    var* exp, hasExp, e1 = numberClaim(payload, "exp")
+    if e1 != "" {
+        return nil, e1
+    }
+    if hasExp && now >= exp + Leeway {
+        return nil, ErrExpired
+    }
+    var* nbf, hasNbf, e2 = numberClaim(payload, "nbf")
+    if e2 != "" {
+        return nil, e2
+    }
+    if hasNbf && now + Leeway < nbf {
+        return nil, ErrNotValidYet
+    }
+    var* iat, hasIat, e3 = numberClaim(payload, "iat")
+    if e3 != "" {
+        return nil, e3
+    }
+    if hasIat && now + Leeway < iat {
+        return nil, ErrIssuedInFuture
+    }
+    return payload, ""
+}
+
+fn Parse(token string, secret string, claims any) string {
+    var* payload, err = Verify(token, secret)
+    if err != "" {
+        return err
+    }
+    if claims == nil {
+        return ""
+    }
+    var* derr = payload.Decode(claims)
+    if derr != "" {
+        return "jwt: " + derr
+    }
+    return ""
+}
+
+fn NewClaims(subject string, ttlSeconds int64) RegisteredClaims {
+    var* now = time.Now()
+    var* id, _ = crypto.RandomBytes(16)
+    return RegisteredClaims{Subject: subject, IssuedAt: now, ExpiresAt: now + ttlSeconds, ID: crypto.Hex(id)}
+}
+
