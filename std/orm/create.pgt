@@ -1,0 +1,231 @@
+package orm
+
+#use (
+    "reflect"
+    "unsafe"
+    "time"
+)
+
+fn (r *Relation) child(base *byte) *byte {
+    var* slot = unsafe.Add(base, r.Off)
+    if r.IsPtr {
+        return unsafe.LoadPtr(slot)
+    }
+    return slot
+}
+
+fn structNonZero(sch *Schema, p *byte) bool {
+    for f in sch.Fields {
+        if !f.isZero(p) {
+            return true
+        }
+    }
+    return false
+}
+
+fn (r *Relation) present(base *byte, ts *Schema) *byte {
+    var* p = r.child(base)
+    if p == nil {
+        return nil
+    }
+    if !r.IsPtr && !structNonZero(ts, p) {
+        return nil
+    }
+    return p
+}
+
+fn (r *Relation) items(base *byte, ts *Schema) []*byte {
+    var* out []*byte = []
+    var* slot = unsafe.Add(base, r.Off)
+    var* n = reflect.SliceLen(slot)
+    for i in 0..n {
+        if r.PtrElems {
+            out = append(out, unsafe.LoadPtr(unsafe.Add(unsafe.LoadPtr(slot), int64(i) * 8)))
+        } else {
+            out = append(out, reflect.SliceElem(r.Target, slot, i))
+        }
+    }
+    return out
+}
+
+fn (db *DB) Create(value any) *DB {
+    var* n = db.clone()
+    if n.Error != "" {
+        return n
+    }
+    var* tg = parseTarget(value)
+    if tg.err != "" {
+        return n.fail(tg.err)
+    }
+    var* work, a = n.atomicBegin()
+    if work.Error != "" {
+        return n.fail(work.Error)
+    }
+    var* total int64 = 0
+    var* err = ""
+    for i in 0..tg.count() {
+        err = work.createOne(tg.schema, tg.elem(i), &total)
+        if err != "" {
+            break
+        }
+    }
+    var* final = work.atomicEnd(a, err)
+    n.RowsAffected = total
+    n.Error = final
+    return n
+}
+
+fn (db *DB) saveBelongsTo(sch *Schema, base *byte, total *int64) string {
+    for r in sch.Rels {
+        if sch.resolve(r) != "" || r.Kind != relBelongsTo {
+            continue
+        }
+        var* ts = schemaOfType(r.Target)
+        var* p = r.present(base, ts)
+        if p == nil {
+            continue
+        }
+        if ts.PK != nil && ts.PK.isZero(p) {
+            var* err = db.createOne(ts, p, total)
+            if err != "" {
+                return err
+            }
+        }
+        r.FK.set(base, r.Ref.get(p))
+    }
+    return ""
+}
+
+fn (db *DB) saveChildren(sch *Schema, base *byte, total *int64) string {
+    for r in sch.Rels {
+        if sch.resolve(r) != "" || r.Kind == relBelongsTo {
+            continue
+        }
+        var* ts = schemaOfType(r.Target)
+        var* list []*byte = []
+        if r.Many {
+            list = r.items(base, ts)
+        } else {
+            var* p = r.present(base, ts)
+            if p != nil {
+                list = [p]
+            }
+        }
+        for p in list {
+            r.FK.set(p, r.Ref.get(base))
+            var* exists = false
+            if ts.PK != nil && !ts.PK.isZero(p) {
+                var* res, err = db.execSQL("UPDATE " + quote(ts.Table) + " SET " + quote(r.FK.Col) + " = ? WHERE " + quote(ts.PK.Col) + " = ?", [r.FK.get(p), ts.PK.get(p)])
+                if err != "" {
+                    return err
+                }
+                exists = res.RowsAffected > 0
+            }
+            if !exists {
+                var* cerr = db.createOne(ts, p, total)
+                if cerr != "" {
+                    return cerr
+                }
+            }
+        }
+    }
+    return ""
+}
+
+fn (db *DB) createOne(sch *Schema, base *byte, total *int64) string {
+    var* m = modelAny(sch, base)
+    var* sess = db.session()
+    var* err = callBeforeSave(sess, m)
+    if err != "" {
+        return err
+    }
+    err = callBeforeCreate(sess, m)
+    if err != "" {
+        return err
+    }
+    var* now = time.Now()
+    if sch.Created != nil && sch.Created.isZero(base) {
+        sch.Created.set(base, now)
+    }
+    if sch.Updated != nil && sch.Updated.isZero(base) {
+        sch.Updated.set(base, now)
+    }
+    err = db.saveBelongsTo(sch, base, total)
+    if err != "" {
+        return err
+    }
+    var* cols = ""
+    var* marks = ""
+    var* args []any = []
+    var* reload []*Field = []
+    for f in sch.Fields {
+        if f.PK && f.Auto && f.isZero(base) {
+            continue
+        }
+        if f.HasDefault && f.isZero(base) {
+            if !f.Deleted {
+                reload = append(reload, f)
+            }
+            continue
+        }
+        if cols != "" {
+            cols += ", "
+            marks += ", "
+        }
+        cols += quote(f.Col)
+        marks += "?"
+        args = append(args, f.get(base))
+    }
+    var* table = db.tableName(sch)
+    var* q = ""
+    if cols == "" {
+        q = "INSERT INTO " + quoteTable(table) + " DEFAULT VALUES"
+    } else {
+        q = "INSERT INTO " + quoteTable(table) + " (" + cols + ") VALUES (" + marks + ")"
+    }
+    var* res, eerr = db.execSQL(q, args)
+    if eerr != "" {
+        return eerr
+    }
+    *total += res.RowsAffected
+    if sch.PK != nil && sch.PK.Auto && sch.PK.isZero(base) {
+        sch.PK.set(base, res.LastInsertId)
+    }
+    if len(reload) > 0 && sch.PK != nil {
+        err = db.reloadFields(sch, base, reload)
+        if err != "" {
+            return err
+        }
+    }
+    err = db.saveChildren(sch, base, total)
+    if err != "" {
+        return err
+    }
+    err = callAfterCreate(sess, m)
+    if err != "" {
+        return err
+    }
+    return callAfterSave(sess, m)
+}
+
+fn (db *DB) reloadFields(sch *Schema, base *byte, fields []*Field) string {
+    var* cols = ""
+    for f in fields {
+        if cols != "" {
+            cols += ", "
+        }
+        cols += quote(f.Col)
+    }
+    var* rows, err = db.querySQL("SELECT " + cols + " FROM " + quoteTable(db.tableName(sch)) + " WHERE " + quote(sch.PK.Col) + " = ?", [sch.PK.get(base)])
+    if err != "" {
+        return err
+    }
+    if rows.Next() {
+        var* vals = rows.Values()
+        for i in 0..len(fields) {
+            fields[i].set(base, vals[i])
+        }
+    }
+    rows.Close()
+    return rows.Err()
+}
