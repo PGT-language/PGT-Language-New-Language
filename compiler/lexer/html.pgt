@@ -920,11 +920,11 @@ fn (e *emitter) stmt(p *part) {
 
 fn (e *emitter) forLoop(rest []token.Token, p *part) {
     var* inAt = 0
-    while inAt < len(rest) && rest[in].Kind != token.KwIn {
+    while inAt < len(rest) && rest[inAt].Kind != token.KwIn {
         inAt++
     }
     if inAt == len(rest) || inAt == 0 {
-        e.fail("expected 'for name inAt items' inAt html block", p.line, p.col)
+        e.fail("expected 'for name in items' in html block", p.line, p.col)
         return
     }
     var* head = rest[0:inAt + 1]
