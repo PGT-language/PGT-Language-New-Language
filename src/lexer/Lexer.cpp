@@ -87,6 +87,8 @@ namespace pgt
             return "':'";
         case Tok::ColonAssign:
             return "':='";
+        case Tok::ColonColon:
+            return "'::'";
         case Tok::Amp:
             return "'&'";
         case Tok::Pipe:
@@ -259,6 +261,8 @@ namespace pgt
             return "Colon";
         case Tok::ColonAssign:
             return "ColonAssign";
+        case Tok::ColonColon:
+            return "ColonColon";
         case Tok::Semi:
             return "Semi";
         case Tok::Dot:
@@ -939,7 +943,7 @@ namespace pgt
                     kind = Tok::RBracket;
                     break;
                 case ':':
-                    kind = match('=') ? Tok::ColonAssign : Tok::Colon;
+                    kind = match('=') ? Tok::ColonAssign : match(':') ? Tok::ColonColon : Tok::Colon;
                     break;
                 case '^':
                     kind = Tok::Caret;

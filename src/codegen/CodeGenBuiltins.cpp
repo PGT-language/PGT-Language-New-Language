@@ -219,27 +219,6 @@ namespace pgt
         if (name == "free")
         {
             arity(1);
-            if (auto *ref = dynamic_cast<const VarRef *>(call.args[0].get()))
-            {
-                if (Var *var = lookupLocal(ref->name); var && var->isManual && var->indirect)
-                {
-                    llvm::Value *p = builder_.CreateLoad(builder_.getPtrTy(), var->addr);
-                    llvm::Value *n = builder_.CreateLoad(builder_.getInt64Ty(), var->countSlot);
-                    builder_.CreateCall(memoryFn("release").fn,
-                                        {p, builder_.CreateMul(n, sizeOf(var->type))});
-                    builder_.CreateStore(llvm::ConstantPointerNull::get(builder_.getPtrTy()), var->addr);
-                    return voidV;
-                }
-                if (Var *var = lookupLocal(ref->name); var && var->isManual)
-                {
-                    llvm::Value *cur = builder_.CreateLoad(arrayTy_, var->addr);
-                    llvm::Value *bytes = builder_.CreateMul(builder_.CreateExtractValue(cur, 1),
-                                                            sizeOf(var->type->elem));
-                    builder_.CreateCall(memoryFn("release").fn, {builder_.CreateExtractValue(cur, 0), bytes});
-                    builder_.CreateStore(zeroValue(var->type), var->addr);
-                    return voidV;
-                }
-            }
             Value v;
             std::optional<Addr> where = addressOf(*call.args[0], false);
             if (where)
@@ -422,6 +401,11 @@ namespace pgt
         if (op == "copy")
         {
             builder_.CreateMemCpy(args[0], llvm::MaybeAlign(1), args[1], llvm::MaybeAlign(1), args[2]);
+            return Value{nullptr, info.ret};
+        }
+        if (op == "wipe")
+        {
+            builder_.CreateMemSet(args[0], builder_.getInt8(0), args[1], llvm::MaybeAlign(1), true);
             return Value{nullptr, info.ret};
         }
         if (op == "alloc")

@@ -59,6 +59,8 @@ namespace pgt
         }
         if (auto *node = dynamic_cast<const If *>(&stmt))
             return genIf(*node);
+        if (auto *mem = dynamic_cast<const MemBlock *>(&stmt))
+            return mem->release ? genMemFree(*mem) : genMemAlloc(*mem);
         if (auto *loop = dynamic_cast<const Loop *>(&stmt))
             return genLoop(*loop);
         if (auto *loop = dynamic_cast<const ForIn *>(&stmt))
@@ -217,143 +219,8 @@ namespace pgt
         return syms_.at("runtime").functions.at(name);
     }
 
-    void CodeGen::genManualVarDecl(const VarDecl &decl)
-    {
-        const auto &m = static_cast<const MallocExpr &>(*decl.init);
-        bool hasMemory = false;
-        for (const auto &[name, syms] : fileImports_)
-            hasMemory = hasMemory || syms->pkg->importPath == "memory";
-        if (!hasMemory)
-            fail("malloc needs #use \"pgt/std/memory\"", m.line, m.col);
-
-        for (size_t i = scopes_.size(); i-- > 0;)
-        {
-            auto found = scopes_[i].vars.find(decl.name);
-            if (found == scopes_[i].vars.end())
-                continue;
-            return handOverToManual(decl, found->second, i);
-        }
-
-        TyP elem = resolveType(m.elem);
-        Value n = genExpr(*m.count, types_.intT);
-        if (!n.type->isIntegral())
-            fail("the size in 'malloc' must be an integer, found " + n.type->name(), m.count->line,
-                 m.count->col);
-        auto *i64 = builder_.getInt64Ty();
-        llvm::Value *count = builder_.CreateIntCast(n.value, i64, !n.type->isUnsigned());
-        llvm::Value *data = builder_.CreateCall(memoryFn("alloc").fn, {count, sizeOf(elem)});
-
-        TyP ty = types_.arrayOf(elem);
-        llvm::Value *arr = zeroValue(ty);
-        arr = builder_.CreateInsertValue(arr, data, 0);
-        arr = builder_.CreateInsertValue(arr, count, 1);
-        arr = builder_.CreateInsertValue(arr, count, 2);
-        llvm::Value *slot = newVarSlot(ty, decl.name);
-        builder_.CreateStore(arr, slot);
-        declare(decl.name, Var{slot, ty, false, true}, decl.line, decl.col);
-    }
-
-    void CodeGen::handOverToManual(const VarDecl &decl, Var &var, size_t scopeIndex)
-    {
-        const auto &m = static_cast<const MallocExpr &>(*decl.init);
-        if (var.isManual)
-            fail("'" + decl.name + "' is already manually managed", decl.line, decl.col);
-        if (var.isConst)
-            fail("cannot hand the constant '" + decl.name + "' over to malloc", decl.line, decl.col);
-        if (heapVars_.count(decl.name))
-            fail("cannot hand '" + decl.name + "' over to malloc: its address is taken with '&'", decl.line,
-                 decl.col);
-        if (scopeIndex + 1 != scopes_.size())
-            fail("'var& := " + decl.name + "' must be in the same block where '" + decl.name +
-                     "' is declared",
-                 decl.line, decl.col);
-
-        TyP elem = resolveType(m.elem);
-        bool isArray = var.type->is(Type::Kind::Array);
-        TyP want = isArray ? var.type->elem : var.type;
-        bool rawBytes = elem->is(Type::Kind::Byte) && want != elem;
-        if (rawBytes)
-            elem = want;
-        else if (elem != want)
-            fail("cannot hand '" + decl.name + "' (" + var.type->name() + ") over to malloc(free[" +
-                     elem->name() + "] ...): the element type must be " + want->name(),
-                 decl.line, decl.col);
-
-        Value n = genExpr(*m.count, types_.intT);
-        if (!n.type->isIntegral())
-            fail("the size in 'malloc' must be an integer, found " + n.type->name(), m.count->line,
-                 m.count->col);
-        auto *i64 = builder_.getInt64Ty();
-        llvm::Value *count = builder_.CreateIntCast(n.value, i64, !n.type->isUnsigned());
-        llvm::Type *elemLl = llvmType(elem);
-        if (rawBytes)
-        {
-            llvm::Value *size = sizeOf(elem);
-            StringLit msg;
-            msg.value = "malloc: the block is too small for '" + decl.name + "' (" + elem->name() +
-                        " needs " + std::to_string(module_->getDataLayout().getTypeAllocSize(elemLl)) +
-                        " bytes)";
-            panicIf(builder_.CreateICmpSLT(count, size), "panicString", {genExpr(msg).value});
-            count = builder_.CreateSDiv(count, size);
-        }
-
-        auto &owned = scopes_[scopeIndex].owned;
-        owned.erase(std::remove_if(owned.begin(), owned.end(),
-                                   [&](const OwnedLocal &o) { return o.slot == var.addr; }),
-                    owned.end());
-
-        if (isArray)
-        {
-            llvm::Value *data = builder_.CreateCall(memoryFn("alloc").fn, {count, sizeOf(elem)});
-            llvm::Value *old = builder_.CreateLoad(arrayTy_, var.addr);
-            llvm::Value *oldData = builder_.CreateExtractValue(old, 0);
-            llvm::Value *oldLen = builder_.CreateExtractValue(old, 1);
-            llvm::Value *copyN = builder_.CreateSelect(builder_.CreateICmpSLT(oldLen, count), oldLen, count);
-
-            llvm::Function *f = builder_.GetInsertBlock()->getParent();
-            llvm::BasicBlock *pre = builder_.GetInsertBlock();
-            llvm::BasicBlock *loop = llvm::BasicBlock::Create(ctx_, "handover.copy", f);
-            llvm::BasicBlock *done = llvm::BasicBlock::Create(ctx_, "handover.done", f);
-            builder_.CreateCondBr(builder_.CreateICmpSGT(copyN, builder_.getInt64(0)), loop, done);
-            builder_.SetInsertPoint(loop);
-            llvm::PHINode *i = builder_.CreatePHI(i64, 2);
-            i->addIncoming(builder_.getInt64(0), pre);
-            llvm::Value *v = builder_.CreateLoad(elemLl, builder_.CreateGEP(elemLl, oldData, i));
-            emitRetain(v, elem);
-            builder_.CreateStore(v, builder_.CreateGEP(elemLl, data, i));
-            llvm::Value *next = builder_.CreateAdd(i, builder_.getInt64(1));
-            i->addIncoming(next, builder_.GetInsertBlock());
-            builder_.CreateCondBr(builder_.CreateICmpSLT(next, copyN), loop, done);
-            builder_.SetInsertPoint(done);
-
-            emitRelease(old, var.type);
-            llvm::Value *arr = zeroValue(var.type);
-            arr = builder_.CreateInsertValue(arr, data, 0);
-            arr = builder_.CreateInsertValue(arr, count, 1);
-            arr = builder_.CreateInsertValue(arr, count, 2);
-            builder_.CreateStore(arr, var.addr);
-            var.isManual = true;
-            return;
-        }
-
-        llvm::Value *slots = builder_.CreateSelect(builder_.CreateICmpSLT(count, builder_.getInt64(1)),
-                                                   builder_.getInt64(1), count);
-        llvm::Value *data = builder_.CreateCall(memoryFn("alloc").fn, {slots, sizeOf(elem)});
-        builder_.CreateStore(builder_.CreateLoad(elemLl, var.addr), data);
-        llvm::Value *ptrSlot = entryAlloca(builder_.getPtrTy(), decl.name + ".manual");
-        builder_.CreateStore(data, ptrSlot);
-        llvm::Value *countSlot = entryAlloca(i64, decl.name + ".count");
-        builder_.CreateStore(slots, countSlot);
-        var.addr = ptrSlot;
-        var.indirect = true;
-        var.countSlot = countSlot;
-        var.isManual = true;
-    }
-
     void CodeGen::genVarDecl(const VarDecl &decl)
     {
-        if (decl.isManual)
-            return genManualVarDecl(decl);
         TyP ty = decl.type ? resolveType(*decl.type) : nullptr;
         llvm::Value *init = nullptr;
         Value initVal;
@@ -380,17 +247,14 @@ namespace pgt
             init = zeroValue(ty);
         llvm::Value *slot = newVarSlot(ty, decl.name);
         builder_.CreateStore(init, slot);
-        declare(decl.name, Var{slot, ty, false}, decl.line, decl.col);
+        Var var{slot, ty, false};
+        var.unset = !decl.init && !ty->is(Type::Kind::Struct);
+        declare(decl.name, var, decl.line, decl.col);
     }
 
     void CodeGen::genAssign(const Assign &assign)
     {
-        if (auto *ref = dynamic_cast<const VarRef *>(assign.target.get()))
-            if (Var *v = lookupLocal(ref->name); v && v->isManual && !v->indirect)
-                fail("cannot assign to '" + ref->name +
-                         "': a 'var&' variable is manually managed and cannot be reassigned "
-                         "(release it with free(" + ref->name + "))",
-                     assign.line, assign.col);
+        markAssigned(*assign.target);
         mapTarget_ = MapTarget{};
         Addr target = requireAddress(*assign.target, true);
         MapTarget mt = mapTarget_;
@@ -398,12 +262,11 @@ namespace pgt
         if (mt.active && !dynamic_cast<const Index *>(assign.target.get()))
             fail("cannot assign to a field of a map element", assign.line, assign.col);
         Value rhs = genExpr(*assign.value, target.type);
-        bool manualElem = isManualElement(*assign.target);
 
         if (assign.op == AssignOp::Set)
         {
             rhs = coerce(rhs, target.type, assign.line, assign.col, "assignment");
-            storeValue(target.addr, target.type, rhs, manualElem);
+            storeValue(target.addr, target.type, rhs, false);
             commitMapTarget(mt);
             return;
         }
@@ -434,7 +297,7 @@ namespace pgt
         if (res.type != target.type)
             fail("cannot assign " + res.type->name() + " to a value of type " + target.type->name(),
                  assign.line, assign.col);
-        storeValue(target.addr, target.type, res, manualElem);
+        storeValue(target.addr, target.type, res, false);
         commitMapTarget(mt);
     }
 

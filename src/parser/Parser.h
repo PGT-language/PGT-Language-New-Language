@@ -66,8 +66,9 @@ namespace pgt
         Block parseBlock(const char *context);
         StmtPtr parseStatement();
         std::unique_ptr<VarDecl> parseVarDecl();
-        std::unique_ptr<VarDecl> parseManualVarDecl();
-        ExprPtr parseMalloc();
+        StmtPtr parseMemBlock();
+        bool atMemState() const;
+        std::unique_ptr<MemState> parseMemState();
         StmtPtr parseSimpleStatement();
         StmtPtr parseIf();
         StmtPtr parseWhile();
@@ -96,7 +97,7 @@ namespace pgt
         std::vector<Token> toks_;
         size_t pos_ = 0;
         bool noStructLit_ = false;
-        bool allowMalloc_ = false;
+        int memDepth_ = 0;
         long long iota_ = -1;
     };
 

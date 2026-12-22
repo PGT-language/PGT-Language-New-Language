@@ -162,13 +162,11 @@ namespace pgt
                     n.kids.push_back(expr(a.get()));
                 return n;
             }
-            if (auto *x = dynamic_cast<const MallocExpr *>(e))
-            {
-                Node n = node("Malloc", "malloc", *x);
-                n.kids.push_back(node("Type", x->elem.text(), x->elem));
-                n.kids.push_back(expr(x->count.get()));
-                return n;
-            }
+            if (auto *x = dynamic_cast<const MemState *>(e))
+                return node("MemState",
+                            x->name + (x->remaining ? " >= free[" : " == free[") + x->elem.text() + "]" +
+                                (x->orNull ? ", null" : ""),
+                            *x);
             if (auto *x = dynamic_cast<const Selector *>(e))
             {
                 Node n = node("Selector", "." + x->name, *x);
@@ -245,7 +243,7 @@ namespace pgt
 
         Node varDecl(const VarDecl &d)
         {
-            std::string label = (d.isConst ? "const " : d.isManual ? "var& " : "var* ") + d.name;
+            std::string label = (d.isConst ? "const " : "var* ") + d.name;
             if (d.type)
                 label += " " + d.type->text();
             Node n = node(d.isConst ? "Const" : "VarDecl", label, d);
@@ -296,6 +294,16 @@ namespace pgt
                 n.kids.push_back(block(x->thenBody, "then", x->line, x->col));
                 if (x->hasElse)
                     n.kids.push_back(block(x->elseBody, "else", x->line, x->col));
+                return n;
+            }
+            if (auto *x = dynamic_cast<const MemBlock *>(s))
+            {
+                Node n = node(x->release ? "MemFree" : "MemAlloc", x->name, *x);
+                n.kids.push_back(node("Type", x->elem.text(), x->elem));
+                n.kids.push_back(wrap("size", x->count.get()));
+                if (x->onFail)
+                    n.kids.push_back(wrap("failure", x->onFail.get()));
+                n.kids.push_back(block(x->release ? x->failBody : x->body, "body", x->line, x->col));
                 return n;
             }
             if (auto *x = dynamic_cast<const Loop *>(s))

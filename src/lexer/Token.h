@@ -46,6 +46,7 @@ namespace pgt
         Comma,
         Colon,
         ColonAssign,
+        ColonColon,
         Semi,
         Dot,
         DotDot,

@@ -280,10 +280,12 @@ namespace pgt
         ExprPtr cond, thenExpr, elseExpr;
     };
 
-    struct MallocExpr : Expr
+    struct MemState : Expr
     {
+        std::string name;
         TypeExpr elem;
-        ExprPtr count;
+        bool remaining = false;
+        bool orNull = false;
     };
 
     struct TypeAssert : Expr
@@ -307,7 +309,6 @@ namespace pgt
         std::optional<TypeExpr> type;
         ExprPtr init;
         bool isConst = false;
-        bool isManual = false;
     };
 
     struct MultiVarDecl : Stmt
@@ -341,6 +342,17 @@ namespace pgt
         Block thenBody;
         Block elseBody;
         bool hasElse = false;
+    };
+
+    struct MemBlock : Stmt
+    {
+        bool release = false;
+        std::string name;
+        TypeExpr elem;
+        ExprPtr count;
+        Block body;
+        std::unique_ptr<MemState> onFail;
+        Block failBody;
     };
 
     struct Loop : Stmt
@@ -510,7 +522,7 @@ namespace pgt
         std::vector<std::unique_ptr<VarDecl>> globals;
         ExprPtr exitCode;
         std::set<std::string> qualifiers;
-        bool usesMalloc = false;
+        bool usesMemory = false;
         bool usesMaps = false;
         bool usesAsm = false;
         bool usesC = false;

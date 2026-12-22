@@ -192,7 +192,7 @@ namespace pgt
         for (size_t i = 0; i + 1 < toks_.size(); ++i)
         {
             if (toks_[i].kind == Tok::KwVarManual)
-                prog.usesMalloc = true;
+                prog.usesMemory = true;
             if (toks_[i].kind == Tok::KwAsm)
                 prog.usesAsm = true;
             if (toks_[i].kind == Tok::KwC)
@@ -611,46 +611,89 @@ namespace pgt
         return decl;
     }
 
-    std::unique_ptr<VarDecl> Parser::parseManualVarDecl()
+    StmtPtr Parser::parseMemBlock()
     {
-        auto decl = make<VarDecl>(cur());
-        decl->isManual = true;
+        static const char *form = "(write: var& std::memory::memalloc != name := ([byte] N) { ... })";
+        auto node = make<MemBlock>(cur());
         advance();
-        expect(Tok::ColonAssign, "after 'var&' (write: var& := name = malloc(free[T] N))");
-        decl->name = expect(Tok::Ident, "after 'var& :='").text;
-        expect(Tok::Assign, "after the variable name (write: var& := name = malloc(free[T] N))");
-        const Token &initTok = cur();
+        const Token &path = cur();
+        std::string full = expect(Tok::Ident, form).text;
+        while (accept(Tok::ColonColon))
+            full += "::" + expect(Tok::Ident, "after '::'").text;
+        if (full == "std::memory::memfree")
+            node->release = true;
+        else if (full != "std::memory::memalloc")
+            throw CompileError("unknown memory operation '" + full +
+                                   "'; use std::memory::memalloc or std::memory::memfree",
+                               path.line, path.col);
+        if (node->release && memDepth_ == 0)
+            throw CompileError("memfree must be inside a memalloc block", path.line, path.col);
+        expect(Tok::Ne, form);
+        node->name = expect(Tok::Ident, "after '!='").text;
+        expect(Tok::ColonAssign, form);
+        expect(Tok::LParen, "before the block size, like ([byte] 1024)");
+        expect(Tok::LBracket, "before the element type, like ([byte] 1024)");
+        node->elem = parseType("as the element type");
+        expect(Tok::RBracket, "after the element type");
         {
-            FlagGuard guard(allowMalloc_, true);
-            decl->init = parseExpr();
-        }
-        if (!dynamic_cast<MallocExpr *>(decl->init.get()))
-            throw CompileError("'var&' must be initialized with malloc(free[T] N)", initTok.line,
-                               initTok.col);
-        return decl;
-    }
-
-    ExprPtr Parser::parseMalloc()
-    {
-        const Token &at = cur();
-        if (!allowMalloc_)
-            errorHere("'malloc' can only be used as the initializer of 'var&': "
-                      "var& := name = malloc(free[T] N)");
-        auto node = make<MallocExpr>(at);
-        advance();
-        expect(Tok::LParen, "after 'malloc'");
-        if (!(check(Tok::Ident) && cur().text == "free" && peekTok().kind == Tok::LBracket))
-            errorHere("'malloc' needs a block description: malloc(free[T] N)");
-        advance();
-        advance();
-        node->elem = parseType("as the element type in 'free[T]'");
-        expect(Tok::RBracket, "after the element type in 'free[T]'");
-        {
-            FlagGuard guard(allowMalloc_, false);
-            FlagGuard structGuard(noStructLit_, false);
+            FlagGuard guard(noStructLit_, false);
             node->count = parseExpr();
         }
-        expect(Tok::RParen, "after the size in 'malloc'");
+        expect(Tok::RParen, "after the block size");
+        if (!node->release)
+        {
+            ++memDepth_;
+            node->body = parseBlock("before the memalloc body");
+            --memDepth_;
+            return node;
+        }
+        expect(Tok::LBrace, "before the memfree body");
+        const Token &at = cur();
+        if (!accept(Tok::KwElse) || !accept(Tok::KwIf))
+            throw CompileError("the memfree body must handle a failure: else if (" + node->name + " >= free[" +
+                                   node->elem.text() + "], null) { ... }",
+                               at.line, at.col);
+        if (!atMemState())
+            errorHere("expected (" + node->name + " >= free[" + node->elem.text() + "], null)");
+        node->onFail = parseMemState();
+        if (!node->onFail->remaining || node->onFail->name != node->name)
+            throw CompileError("the memfree failure check must be (" + node->name + " >= free[" + node->elem.text() +
+                                   "], null)",
+                               at.line, at.col);
+        node->failBody = parseBlock("after the memfree failure check");
+        expect(Tok::RBrace, "after the memfree failure branch");
+        return node;
+    }
+
+    bool Parser::atMemState() const
+    {
+        if (memDepth_ == 0)
+            return false;
+        size_t p = check(Tok::LParen) ? 1 : 0;
+        return peekTok(p).kind == Tok::Ident && (peekTok(p + 1).kind == Tok::Eq || peekTok(p + 1).kind == Tok::Ge) &&
+               peekTok(p + 2).kind == Tok::Ident && peekTok(p + 2).text == "free" &&
+               peekTok(p + 3).kind == Tok::LBracket;
+    }
+
+    std::unique_ptr<MemState> Parser::parseMemState()
+    {
+        auto node = make<MemState>(cur());
+        bool paren = accept(Tok::LParen);
+        node->name = advance().text;
+        node->remaining = advance().kind == Tok::Ge;
+        advance();
+        advance();
+        node->elem = parseType("inside 'free[ ]'");
+        expect(Tok::RBracket, "after the type in 'free[ ]'");
+        if (paren && accept(Tok::Comma))
+        {
+            if (!check(Tok::Ident) || cur().text != "null")
+                errorHere("expected 'null' after ','");
+            advance();
+            node->orNull = true;
+        }
+        if (paren)
+            expect(Tok::RParen, "after the memory check");
         return node;
     }
 
@@ -658,9 +701,6 @@ namespace pgt
     {
         if (check(Tok::KwVar))
             return parseVarStmt();
-        if (check(Tok::KwVarManual))
-            return parseManualVarDecl();
-
         const Token &start = cur();
         ExprPtr target = parseExpr();
         if (check(Tok::Comma))
@@ -739,7 +779,7 @@ namespace pgt
         case Tok::KwVar:
             return parseVarStmt();
         case Tok::KwVarManual:
-            return parseManualVarDecl();
+            return parseMemBlock();
         case Tok::KwConst:
             errorHere("constants can only be declared at the top level of a file");
         case Tok::KwIf:
@@ -817,7 +857,19 @@ namespace pgt
     {
         auto node = make<If>(cur());
         advance();
-        node->cond = parseHeaderExpr();
+        if (atMemState())
+        {
+            auto state = parseMemState();
+            if (state->remaining || state->orNull)
+                throw CompileError("use '" + state->name + " == free[" + state->elem.text() +
+                                       "]' here; '>=' and 'null' belong to the memfree failure check",
+                                   state->line, state->col);
+            node->cond = std::move(state);
+        }
+        else
+        {
+            node->cond = parseHeaderExpr();
+        }
         node->thenBody = parseBlock("after the 'if' condition");
         if (check(Tok::KwElse))
         {
@@ -884,8 +936,6 @@ namespace pgt
                 first = nullptr;
             else if (check(Tok::KwVar))
                 first = parseVarDecl();
-            else if (check(Tok::KwVarManual))
-                first = parseManualVarDecl();
             else
             {
                 size_t start = pos_;
@@ -1249,8 +1299,6 @@ namespace pgt
         }
         case Tok::Ident:
         {
-            if (t.text == "malloc" && peekTok().kind == Tok::LParen)
-                return parseMalloc();
             if (t.text == "iota" && iota_ >= 0)
             {
                 auto lit = make<IntLit>(t);

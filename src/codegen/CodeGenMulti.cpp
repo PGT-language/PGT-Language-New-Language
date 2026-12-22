@@ -104,10 +104,8 @@ namespace pgt
             {
                 if (ref->name == "_")
                     continue;
-                if (Var *v = lookupLocal(ref->name); v && v->isManual && !v->indirect)
-                    fail("cannot assign to '" + ref->name + "': a 'var&' variable is manually managed",
-                         t.line, t.col);
             }
+            markAssigned(t);
             mapTarget_ = MapTarget{};
             addrs[i] = requireAddress(t, true);
             if (mapTarget_.active)
@@ -129,8 +127,7 @@ namespace pgt
             if (!addrs[i])
                 continue;
             TyP ty = addrs[i]->type;
-            bool initial = isManualElement(*assign.targets[i]);
-            if (!isManaged(ty) || initial)
+            if (!isManaged(ty))
             {
                 builder_.CreateStore(taken[i], addrs[i]->addr);
                 continue;

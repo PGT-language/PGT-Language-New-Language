@@ -253,15 +253,13 @@ namespace pgt::lsp
                 for (size_t k = open + 1; k < close; ++k)
                 {
                     Tok kind = t_[k].kind;
-                    if (kind == Tok::KwVar || kind == Tok::KwVarManual)
+                    if (kind == Tok::KwVar)
                     {
                         size_t n = k + 1;
-                        if (is(n, Tok::ColonAssign))
-                            ++n;
                         if (!is(n, Tok::Ident))
                             continue;
                         size_t blockEnd = enclosingEnd(k, close);
-                        if (kind == Tok::KwVar && is(n + 1, Tok::Comma))
+                        if (is(n + 1, Tok::Comma))
                         {
                             std::string text = lineText(k);
                             while (is(n, Tok::Ident))
@@ -274,7 +272,7 @@ namespace pgt::lsp
                             }
                             continue;
                         }
-                        std::string ty = declType(n + 1, kind == Tok::KwVarManual);
+                        std::string ty = declType(n + 1);
                         add(SymKind::Local, t_[n], "", lineText(k), ty, posOf(t_[n]), endOf(blockEnd));
                     }
                     else if (kind == Tok::KwSwitch && is(k + 1, Tok::Ident) && is(k + 2, Tok::Assign))
@@ -339,15 +337,8 @@ namespace pgt::lsp
                 return join(k, e);
             }
 
-            std::string declType(size_t n, bool manual) const
+            std::string declType(size_t n) const
             {
-                if (manual)
-                {
-                    for (size_t q = n; q < t_.size() && t_[q].line == t_[n - 1].line; ++q)
-                        if (t_[q].kind == Tok::LBracket && is(q + 1, Tok::Ident) && is(q + 2, Tok::RBracket))
-                            return "[]" + t_[q + 1].text;
-                    return "";
-                }
                 if (is(n, Tok::Plus) && is(n + 1, Tok::LBrace))
                 {
                     size_t te = typeEnd(n + 2);
@@ -564,7 +555,7 @@ namespace pgt::lsp
             {
                 if (!is(i + 1, Tok::Ident))
                     return i + 1;
-                add(SymKind::Global, t_[i + 1], "", lineText(i), declType(i + 2, false));
+                add(SymKind::Global, t_[i + 1], "", lineText(i), declType(i + 2));
                 size_t e = i + 1;
                 while (e < t_.size() && t_[e].line == t_[i].line && !is(e, Tok::Eof))
                     ++e;

@@ -277,6 +277,7 @@ namespace pgt
                 fail("undefined variable '" + name + "' in asm block", stmt.line, stmt.col);
             if (var->isConst)
                 fail("constant '" + name + "' cannot be used in an asm block", stmt.line, stmt.col);
+            markAssigned(name);
             int size = 0;
             switch (var->type->kind)
             {
@@ -356,13 +357,14 @@ namespace pgt
             auto var = lookupVar(name);
             if (!var)
                 continue;
+            markAssigned(name);
             bool ro = false;
             std::string ct = cTypeOf(*var->type, ro);
             if (ct.empty())
                 fail("variable '" + name + "' has type " + var->type->name() +
                          "; c blocks accept only int, int64, uint64, float, byte, char, bool, string and pointers (*T)",
                      stmt.line, stmt.col);
-            if (var->isConst || var->isManual)
+            if (var->isConst)
                 ro = true;
             slots.push_back({name, var->addr, ct, ro});
         }

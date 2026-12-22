@@ -41,6 +41,12 @@ namespace pgt
                 collectBlock(i->thenBody, out);
                 collectBlock(i->elseBody, out);
             }
+            else if (auto *m = dynamic_cast<const MemBlock *>(s))
+            {
+                collectExpr(m->count.get(), out);
+                collectBlock(m->body, out);
+                collectBlock(m->failBody, out);
+            }
             else if (auto *l = dynamic_cast<const Loop *>(s))
             {
                 collectStmt(l->init.get(), out);
@@ -415,8 +421,6 @@ namespace pgt
         if (scopes_.back().vars.count(name))
             fail("variable '" + name + "' is already declared in this scope", line, col);
         scopes_.back().vars[name] = var;
-        if (var.isManual)
-            return;
         bool boxed = heapVars_.count(name) > 0;
         if (boxed || isManaged(var.type))
             scopes_.back().owned.push_back({var.addr, var.type, boxed});

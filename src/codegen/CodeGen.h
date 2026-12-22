@@ -64,16 +64,24 @@ namespace pgt
             TyP type = nullptr;
             bool owned = false;
         };
+        using Wide = __int128;
+        struct MemSize
+        {
+            TyP elem = nullptr;
+            llvm::Value *count = nullptr;
+            std::optional<Wide> fixed;
+        };
         struct Var
         {
             llvm::Value *addr = nullptr;
             TyP type = nullptr;
             bool isConst = false;
-            bool isManual = false;
             bool indirect = false;
-            llvm::Value *countSlot = nullptr;
+            bool unset = false;
+            llvm::Value *blockSlot = nullptr;
+            llvm::Value *home = nullptr;
+            MemSize memSize;
         };
-        using Wide = __int128;
         struct Global
         {
             llvm::GlobalVariable *gv = nullptr;
@@ -162,7 +170,6 @@ namespace pgt
         void storeValue(llvm::Value *addr, TyP t, Value v, bool initial);
         void holdValue(Value v);
         void emitScopeReleases(size_t downTo);
-        bool isManualElement(const Expr &target);
 
         void checkExitCodes(const Package &pkg) const;
         void declareTypes(const Package &pkg);
@@ -184,8 +191,14 @@ namespace pgt
         void genBlock(const Block &block);
         void genStmt(const Stmt &stmt);
         void genVarDecl(const VarDecl &decl);
-        void genManualVarDecl(const VarDecl &decl);
-        void handOverToManual(const VarDecl &decl, Var &var, size_t scopeIndex);
+        void markAssigned(const Expr &target);
+        void markAssigned(const std::string &name);
+        MemSize genMemSize(const MemBlock &stmt);
+        llvm::Value *memName(const std::string &name);
+        void genMemAlloc(const MemBlock &stmt);
+        void genMemFree(const MemBlock &stmt);
+        void checkMemState(const MemState &state, const Var &var);
+        Value genMemState(const MemState &state);
         const FuncInfo &runtimeFn(const std::string &name);
         const FuncInfo &memoryFn(const std::string &name);
         void genAssign(const Assign &assign);

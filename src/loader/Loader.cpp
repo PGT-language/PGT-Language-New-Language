@@ -138,7 +138,7 @@ namespace pgt
                         continue;
                     const Package *target = it->second;
                     bool used = p.qualifiers.count(target->name) ||
-                                (target->importPath == "memory" && p.usesMalloc) ||
+                                (target->importPath == "memory" && p.usesMemory) ||
                                 (target->importPath == "maps" && p.usesMaps) ||
                                 (target->importPath == "asm" && p.usesAsm) ||
                                 (target->importPath == "c" && p.usesC) ||

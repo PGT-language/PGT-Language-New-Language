@@ -203,26 +203,4 @@ namespace pgt
         }
     }
 
-    bool CodeGen::isManualElement(const Expr &target)
-    {
-        const Expr *e = &target;
-        bool indexed = false;
-        for (;;)
-        {
-            if (auto *idx = dynamic_cast<const Index *>(e))
-            {
-                indexed = true;
-                e = idx->base.get();
-            }
-            else if (auto *sel = dynamic_cast<const Selector *>(e))
-                e = sel->base.get();
-            else
-                break;
-        }
-        if (auto *ref = dynamic_cast<const VarRef *>(e))
-            if (Var *v = lookupLocal(ref->name))
-                return v->isManual && (indexed || v->indirect);
-        return false;
-    }
-
 }
