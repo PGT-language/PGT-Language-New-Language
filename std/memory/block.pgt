@@ -1,0 +1,113 @@
+package memory
+
+#use (
+    "reflect"
+    "unsafe"
+)
+
+extern fn pgt_i_wipe(p *byte, n int64)
+
+const headerSize int64 = 32
+const guardSize int64 = 8
+const maxBlock int64 = 4611686018427387904
+const blockMark int64 = 5784101104744747858
+const guardMark int64 = 7161677110969590627
+
+const kindFunc = 15
+
+fn isEmpty(value *byte, t *reflect.Type) bool {
+    switch t.Kind {
+        case reflect.KindString {
+            var* text = unsafe.LoadPtr(value)
+            return text == nil || unsafe.LoadByte(text) == byte(0)
+        }
+        case reflect.KindArray {
+            return unsafe.LoadInt64(unsafe.Add(value, 8)) < 1
+        }
+        case reflect.KindPointer, reflect.KindMap, kindFunc {
+            return unsafe.LoadPtr(value) == nil
+        }
+        case reflect.KindIface, reflect.KindAny {
+            return unsafe.LoadPtr(unsafe.Add(value, 8)) == nil
+        }
+    }
+    return false
+}
+
+fn blockBytes(op string, name string, count int64, unit int64) int64 {
+    if count < 0 {
+        panic(op + ": negative size for '" + name + "'")
+    }
+    if unit > 0 && count > maxBlock / unit {
+        panic(op + ": the size for '" + name + "' is too large")
+    }
+    return count * unit
+}
+
+fn checkBlock(op string, data *byte, name string) int64 {
+    var* head = unsafe.Add(data, 0 - headerSize)
+    if unsafe.LoadInt64(head) != blockMark {
+        panic(op + ": the start of the block of '" + name + "' is damaged")
+    }
+    var* size = unsafe.LoadInt64(unsafe.Add(head, 8))
+    if unsafe.LoadInt64(unsafe.Add(data, size)) != guardMark {
+        panic(op + ": '" + name + "' was written past the end of its block (" + str(size) + " bytes)")
+    }
+    return size
+}
+
+fn memalloc(value *byte, t *reflect.Type, count int64, unit int64, name string) *byte {
+    if isEmpty(value, t) {
+        panic("memalloc: '" + name + "' is empty")
+    }
+    var* size = blockBytes("memalloc", name, count, unit)
+    if size < t.Size {
+        panic("memalloc: the block is too small for '" + name + "' (" + t.Name + " needs " + str(t.Size) + " bytes)")
+    }
+    var* head = calloc(1, headerSize + size + guardSize)
+    if head == nil {
+        panic("memalloc: out of memory")
+    }
+    var* data = unsafe.Add(head, headerSize)
+    unsafe.StoreInt64(head, blockMark)
+    unsafe.StoreInt64(unsafe.Add(head, 8), size)
+    unsafe.StoreInt64(unsafe.Add(data, size), guardMark)
+    unsafe.Copy(data, value, t.Size)
+    pgt_i_wipe(value, t.Size)
+    liveBlocks += 1
+    liveBytes += size
+    return data
+}
+
+fn memready(data *byte, name string) bool {
+    if data == nil {
+        return false
+    }
+    checkBlock("memory", data, name)
+    return true
+}
+
+fn memfree(data *byte, home *byte, t *reflect.Type, count int64, unit int64, name string) int64 {
+    if data == nil {
+        return -1
+    }
+    var* size = checkBlock("memfree", data, name)
+    var* want = blockBytes("memfree", name, count, unit)
+    unsafe.Copy(home, data, t.Size)
+    pgt_i_wipe(data, size)
+    if want != size {
+        return size
+    }
+    var* head = unsafe.Add(data, 0 - headerSize)
+    pgt_i_wipe(head, headerSize + size + guardSize)
+    free(head)
+    liveBlocks -= 1
+    liveBytes -= size
+    return 0
+}
+
+fn memend(data *byte, name string) {
+    if data != nil {
+        panic("memory: '" + name + "' was not freed")
+    }
+}

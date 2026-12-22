@@ -217,6 +217,8 @@ namespace pgt
             }
         if (auto *g = untypedGlobal(expr))
             return untypedConst(g->value, hint, expr.line, expr.col);
+        if (auto *state = dynamic_cast<const MemState *>(&expr))
+            return genMemState(*state);
         if (auto *tern = dynamic_cast<const Ternary *>(&expr))
             return genTernary(*tern, hint);
         if (auto *lit = dynamic_cast<const IntLit *>(&expr))

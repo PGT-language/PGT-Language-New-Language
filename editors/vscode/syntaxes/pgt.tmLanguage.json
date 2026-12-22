@@ -179,15 +179,35 @@
           }
         },
         {
-          "match": "(var\\*|var&)\\s*(:=)?\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "match": "(var&)\\s*(std::memory)::(memalloc|memfree)\\s*(!=)\\s*([A-Za-z_][A-Za-z0-9_]*)\\s*(:=)",
           "captures": {
             "1": {
               "name": "storage.type.var.pgt"
             },
             "2": {
-              "name": "keyword.operator.assignment.pgt"
+              "name": "entity.name.namespace.pgt"
             },
             "3": {
+              "name": "keyword.other.memory.pgt"
+            },
+            "4": {
+              "name": "keyword.operator.assignment.pgt"
+            },
+            "5": {
+              "name": "variable.other.pgt"
+            },
+            "6": {
+              "name": "keyword.operator.assignment.pgt"
+            }
+          }
+        },
+        {
+          "match": "(var\\*)\\s*([A-Za-z_][A-Za-z0-9_]*)",
+          "captures": {
+            "1": {
+              "name": "storage.type.var.pgt"
+            },
+            "2": {
               "name": "variable.other.declaration.pgt"
             }
           }
@@ -209,7 +229,7 @@
           "name": "keyword.control.pgt"
         },
         {
-          "match": "\\bmalloc\\b(?=\\s*\\()",
+          "match": "\\b(memalloc|memfree|null)\\b",
           "name": "keyword.other.memory.pgt"
         },
         {
