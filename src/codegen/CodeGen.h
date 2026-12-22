@@ -80,7 +80,7 @@ namespace pgt
             bool unset = false;
             llvm::Value *blockSlot = nullptr;
             llvm::Value *home = nullptr;
-            MemSize memSize;
+            MemSize memSize{};
         };
         struct Global
         {
