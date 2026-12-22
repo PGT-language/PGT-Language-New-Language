@@ -50,17 +50,17 @@ fn TestASM() {
     var& std::memory::memalloc != a := ([byte] 1024) {
         if (a == free[byte]) {
             var& std::memory::memfree != a := ([byte] 1024) {
-                else if (a == free[byte], null) {
+                else if (a >= free[byte], null) {
                     panic("Memory not freed")
                 }
             }
         }
 
     }
-    var& std::memory::memfree != b := ([byte] 1024) {
+    var& std::memory::memalloc != b := ([byte] 1024) {
         if (b == free[byte]) {
             var& std::memory::memfree != b := ([byte] 1024) {
-                else if (b == free[byte], null) {
+                else if (b >= free[byte], null) {
                     panic("Memory not freed")
                 }
             }
