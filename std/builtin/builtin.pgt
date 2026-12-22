@@ -48,11 +48,8 @@
 // fn new(T) *T
 // new allocates a zero-initialized value of type T and returns a pointer to it.
 
-// fn malloc(free[T] n) []T
-// malloc allocates n elements of type T manually, for var&; implemented in std/memory (memory.alloc).
-
-// fn free(x []T)
-// free releases a block allocated by malloc; calling free again is safe (memory.release).
+// fn free(p *T)
+// free releases a value from new or make at once and clears the variable; it also accepts arrays.
 
 // fn unsafeData(a []T) *T
 // unsafeData returns a pointer to the array's data.

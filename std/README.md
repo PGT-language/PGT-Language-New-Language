@@ -443,20 +443,11 @@ rand.Seed(42)                   // одна и та же последовате�
 
 ## memory
 
-Блоки памяти для переменных `var&` (`var& := buf = malloc(free[byte] n)`, освобождение — `free(buf)`). Подключается как `#use "pgt/std/memory"` (также работает `"memory"`).
+Ручная память: блоки `var& std::memory::memalloc` / `memfree` (синтаксис и проверки описаны в `syntax.md`, раздел «Память») и буферы `[]byte`. Подключается как `#use "std/memory"` (также работает `"memory"`).
 
-```pgt
-#use "pgt/std/memory"
-#use "fmt"
+Логика `memalloc` и `memfree` написана на PGT в `block.pgt`: проверка пустой переменной и размеров, защитные метки по краям блока, очистка перед освобождением. Компилятор только разбирает синтаксис и вызывает эти функции.
 
-var& := buf = malloc(free[byte] memory.KB(4))
-memory.Set(buf, 7)
-var* head = [byte(1), byte(2)]
-fmt.Println(memory.Copy(buf, head), " ", buf[0], " ", buf[2])   // 2 1 7
-free(buf)
-```
-
-Сама выделение и освобождение для `var&` написаны на PGT в этом пакете (поверх `calloc`/`free` из libc); компилятор только разбирает синтаксис и вызывает внутренние функции пакета. Те же блоки можно получать напрямую как `[]byte`.
+Буферы создаются напрямую:
 
 ```pgt
 #use "fmt"
@@ -472,7 +463,7 @@ memory.Free(buf)                   // Live() == 0
 | Функция | Описание |
 |---|---|
 | `Malloc(n int) []byte` | Новый блок из n нулевых байт. `n < 0` — `panic: malloc: negative size` |
-| `Free(buf []byte)` | Освобождает блок из `Malloc`/`Realloc`/`Grow`; пустой буфер игнорируется |
+| `Free(buf []byte)` | Затирает нулями и освобождает блок из `Malloc`/`Realloc`/`Grow`; пустой буфер игнорируется |
 | `Realloc(buf []byte, n int) []byte` | Меняет размер блока до n байт, сохраняя содержимое; новые байты нулевые. `n < 0` — `panic: realloc: negative size` |
 | `Grow(buf []byte, extra int) []byte` | `Realloc(buf, len(buf) + extra)`. `extra < 0` — `panic: grow: negative size` |
 | `Copy(dst []byte, src []byte) int` | Копирует min(len(dst), len(src)) байт из src в dst (области могут пересекаться), возвращает их число |

@@ -35,6 +35,7 @@ fn release(p *byte, bytes int64) {
     if p == nil {
         return
     }
+    pgt_i_wipe(p, bytes)
     free(p)
     liveBlocks -= 1
     liveBytes -= bytes
