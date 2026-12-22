@@ -1,188 +1,88 @@
-/* вот что моя хуйня выведет
- * Честно ебать как мне ленький сейчас вот эту хуйню подстраивать будешь так сука смотреть
-pabla@archlinux ~/P/test (main)> pgt run -O3 --debug
-==== ./main.pgt ====
-
--- tokens (61)
-  113:1   KwPackage     package
-  113:9   Ident         main
-  125:1   KwUse         #use
-  125:6   LParen        (
-  126:5   String        "std/memory"
-  127:5   String        "std/fmt"
-  128:5   String        "std/asm"
-  129:5   String        "std/c"
-  130:1   RParen        )
-  135:1   KwC           
-    #include <stdio.h>
-
-  144:1   KwFn          fn
-  144:4   Ident         main
-  144:8   LParen        (
-  144:9   RParen        )
-  144:11  LBrace        {
-  148:5   KwVar         var*
-  148:10  Ident         a
-  148:12  Ident         int64
-  148:18  Assign        =
-  148:20  Int           7
-  149:5   KwVar         var*
-  149:10  Ident         b
-  149:12  Ident         int64
-  149:18  Assign        =
-  149:20  Int           100
-  155:5   KwAsm         
-        mov rax, {a} ; Ну вот короче мы эту ёбаную а грузим в rax
-        add rax, {b} ; Потом мы значение из rax ебашим в b
-        mov {a}, rax ; Потом ну блядь мы сохраняем значение которое получили из rad сохраняем в переменную а
-    
-  168:5   KwC           
-        printf("Hello, World!\n");
-    
-  180:5   KwVarManual   var&
-  180:10  ColonAssign   :=
-  180:13  Ident         a
-  180:15  Assign        =
-  180:17  Ident         malloc
-  180:23  LParen        (
-  180:24  Ident         free
-  180:28  LBracket      [
-  180:29  Ident         byte
-  180:33  RBracket      ]
-  180:35  Int           1024
-  180:39  RParen        )
-  181:5   KwVarManual   var&
-  181:10  ColonAssign   :=
-  181:13  Ident         b
-  181:15  Assign        =
-  181:17  Ident         malloc
-  181:23  LParen        (
-  181:24  Ident         free
-  181:28  LBracket      [
-  181:29  Ident         byte
-  181:33  RBracket      ]
-  181:35  Int           1024
-  181:39  RParen        )
-  183:5   Ident         fmt
-  183:8   Dot           .
-  183:9   Ident         Println
-  183:16  LParen        (
-  183:17  Ident         a
-  183:18  RParen        )
-  184:1   RBrace        }
-  188:1   KwReturn      return
-  188:8   Int           0
-  188:9   Eof           
-
--- syntax tree
-Program package main (1:1)
-├─ Import #use "memory" (126:5)
-├─ Import #use "fmt" (127:5)
-├─ Import #use "asm" (128:5)
-├─ Import #use "c" (129:5)
-├─ CDecl "\n    #include <stdio.h>\n" (135:1)
-├─ Function fn main() (144:1)
-│  ├─ VarDecl var* a int64 (148:5)
-│  │  └─ IntLit 7 (148:20)
-│  ├─ VarDecl var* b int64 (149:5)
-│  │  └─ IntLit 100 (149:20)
-│  ├─ AsmStmt "\n        mov rax, {a} ; Ну вот короче мы эту ёбаную а грузим в rax\n        add rax, {b} ; Потом мы значение из rax ебашим в b\n    mov {a}, rax ; Потом ну блядь мы сохраняем значение которое получили из rad сохраняем в переменную а\n    " (155:5)
-│  │  ├─ Placeholder a (155:5)
-│  │  └─ Placeholder b (155:5)
-│  ├─ CStmt "\n        printf(\"Hello, World!\\n\");\n    " (168:5)
-│  ├─ VarDecl var& a (180:5)
-│  │  └─ Malloc malloc (180:17)
-│  │     ├─ Type byte (180:29)
-│  │     └─ IntLit 1024 (180:35)
-│  ├─ VarDecl var& b (181:5)
-│  │  └─ Malloc malloc (181:17)
-│  │     ├─ Type byte (181:29)
-│  │     └─ IntLit 1024 (181:35)
-│  └─ Call call (183:8)
-│     ├─ Selector .Println (183:8)
-│     │  └─ Name fmt (183:5)
-│     └─ Name a (183:17)
-└─ ExitCode return (exit code) (188:8)
-   └─ IntLit 0 (188:8)
-
-Hello, World!
-107
-pabla@archlinux ~/P/test (main)> 
-*/
-
 package main
-
-/* А почему блядь 
- * Да потому что мне самому уже сука в кишках вот этот импорт сидит на хуй
- * Кстати а если ты где-то блядь проебёшься и к примеру не отсортируешь импорт по длине компилятор тебе скажет пошёл на хуй
- * типа вот так блять 
- * pgt run -O3 --debug
- * ==== ./main.pgt ====
- * -- tokens (61)
- * ./main.pgt:10:5: error: imports must be sorted by length, longest first: "std/memory" must come before "std/fmt"
- */
 
 #use (
     "std/memory"
+    "std/html"
+    "std/conv"
+    "std/http"
     "std/fmt"
     "std/asm"
+    "std/os"
     "std/c"
 )
 
-/* Так ну а тут какого хуя подключения инклудов вне функции
- * Да это хуйня объяснимо просто ты если засунешь эту пизду в внутри функции компилятор тебя нахуй пошлёт
- */
+
+fn index(w http.ResponseWriter, r *http.Request) {
+    var* page = html {
+        <!DOCTYPE html>
+        <html lang="en">
+        <head>
+            <meta charset="UTF-8">
+            <meta name="viewport" content="width=device-width, initial-scale=1.0">
+            <title>Document</title>
+            <link rel="stylesheet" href="static/main.css">
+        </head>
+        <body>
+            <h1>Welcome to the PGT the new programming language</h1>
+        </body>
+        </html>
+    }
+    w.Write(page)
+}
+
+
 c {
     #include <stdio.h>
 }
 
-/* fn main это блять точка входа
- * Не ну чисто блядь я хотел взять вообще function но ебать мне просто было в падлу писать фанкшин
- * Так что я просто эту хуйню сократил до двух букв
- */
+fn TestASM() {
+    var* a int64 = 7
+    var* b int64 = 100
 
-fn main() {
-    /* var* это объявление переменной
-     * ну ебать вот такой синтаксис
-     */
-    var* a int64 = 7 // Тут короче блядь мы просто пишем в переменную а цифру семь
-    var* b int64 = 100 // Ну а тут блядь просто 100
-
-    /* ASM Блок этот блок из std lib
-     * В компиляторе просто идёт отслеживание синтаксиса блядь
-     * А вся хуйня с ассемблером идёт через стандартную библиотеку
-     */
     asm {
-        mov rax, {a} ; Ну вот короче мы эту ёбаную а грузим в rax
-        add rax, {b} ; Потом мы значение из rax ебашим в b
-        mov {a}, rax ; Потом ну блядь мы сохраняем значение которое получили из rad сохраняем в переменную а
+        mov rax, {a}
+        add rax, {b}
+        mov {a}, rax
     }
-
-    /* Так си хуйня это дичь встроенная тоже в библиотеку
-     * Это хуйня просто выведет hello world ну тут блядь даже не надо нихуя объяснять
-     * Та же самая хуйня как в ассемблерном блоке это блядь просто встроенная в стандартную библиотеку
-     * А компилятор просто в дереве смотрит и отдельно компилирует через llvm bakend
-     * Всё этой суке больше нихуя не надо даже отдельного алокатора не надо llvm
-     * Сам оптимизирует эту хуйню
-     */
     c {
         printf("Hello, World!\n");
     }
+    var& std::memory::memalloc != a := ([byte] 1024) {
+        if (a == free[byte]) {
+            var& std::memory::memfree != a := ([byte] 1024) {
+                else if (a == free[byte], null) {
+                    panic("Memory not freed")
+                }
+            }
+        }
 
-    /* Так ебать если тут сука буквально на хуй переводить вот эта хуйня var& 
-     * Это мы просто пиздим у компилятора память
-     * И говорим ему то что отъебись от этой переменной а то есть буквально такая конструкция блядь var& := 
-     * Эта хуйня означает я беру управление памятью над этой переменой отъебись от этой переменной
-     * А вот это хуйня = malloc(free[byte] 1024)
-     * Буквально на хуй переводится когда дойдёшь до этой переменной выдели 1024 байта
-     * Потом после выхода из области видимости освободи
-     */
-    var& := a = malloc(free[byte] 1024)
-    var& := b = malloc(free[byte] 1024)
+    }
+    var& std::memory::memfree != b := ([byte] 1024) {
+        if (b == free[byte]) {
+            var& std::memory::memfree != b := ([byte] 1024) {
+                else if (b == free[byte], null) {
+                    panic("Memory not freed")
+                }
+            }
+        }
+    }
 
-    fmt.Println(a) // Ну тут блядь мы просто выводим что у нас получилось в ассемблерном блоке
+    fmt.Println(a)
 }
-/* А это блядь неспроста сука
- * return 0 Специально на хуй в не функции так как это глобальный выход всей программы
- */
+
+fn main() {
+    var* port = "10033"
+    if os.NumArgs() >= 1 && conv.IsInt(os.Arg(1)) {
+        port = os.Arg(1)
+    }
+
+    TestASM()
+    http.HandleFunc("GET /{$}", index)
+    http.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir("static"))))
+    fmt.Println("run on http://127.0.0.1:" + port)
+    var* err = http.ListenAndServe(":" + port, nil)
+    fmt.Println("error: " + err)
+    os.Exit(1)
+
+}
 return 0
