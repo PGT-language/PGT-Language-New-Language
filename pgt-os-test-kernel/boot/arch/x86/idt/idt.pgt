@@ -6,8 +6,8 @@ package idt
     "pgt-os-test-kernel/boot/arch/x86/pit"
     "pgt-os-test-kernel/drivers/keyboard"
     "pgt-os-test-kernel/kernel/text"
-    "asm"
-    "c"
+    "std/asm"
+    "std/c"
 )
 
 asm {

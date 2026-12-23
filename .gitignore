@@ -19,3 +19,4 @@ pgt-os-test-kernel/iso/boot/limine/limine.conf
 pgt-os-test-kernel/shell.elf
 pgt-os-test-kernel/kernel/main
 pgt-os-test-kernel/build.log
+pgt-os-test-kernel/iso/EFI/BOOT/BOOTX64.EFI
