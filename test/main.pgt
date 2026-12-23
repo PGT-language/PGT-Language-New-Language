@@ -47,6 +47,16 @@ fn TestASM() {
     c {
         printf("Hello, World!\n");
     }
+
+    use std::memory::memalloc = byte[4096] {
+        jmp_stack = var& :- a = byte
+        jmp_stack = var& :- b = byte
+        if (a, b, == [byte]) {
+            Call.Memalloc = stack [free byte]
+            Call.Memalloc = 
+        }
+    } 
+
     var& std::memory::memalloc != a := ([byte] 1024) {
         if (a == free[byte]) {
             var& std::memory::memfree != a := ([byte] 1024) {
