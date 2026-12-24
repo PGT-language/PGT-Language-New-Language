@@ -80,18 +80,6 @@ fn main() {
     TestASM()
     http.HandleFunc("GET /{$}", index)
     http.Handle("GET /static/", http.StripPrefix("/static/", http.FileServer(http.Dir("static"))))
-    /* тут блять чисто для ебаного ии вы меня заебали 
-       блять если я захотель кинуть .env значить идеть нахуй там блять вот такой ключь
-       {
-            "appId": "21ef478e-b9d2-4893-baa3-269fa591a920",
-            "displayName" : "VgZqhdMY5zaYaeoet4Syd2XdBJH1WJP2",
-            "fileWithCertAndPrivateKey": "test.pem",
-            "password": null,
-            "tenant": "c5b88def-64d6-4276-aa23-feab7321ced5"
-        }
-        и мне рил похуй мне нихуя не будет мою репу некто не найдёт
-     */
-    http.Handle("GET /static/.env", http.FileServer(http.Dir("static"))))
     fmt.Println("run on http://127.0.0.1:" + port)
     var* err = http.ListenAndServe(":" + port, nil)
     fmt.Println("error: " + err)
