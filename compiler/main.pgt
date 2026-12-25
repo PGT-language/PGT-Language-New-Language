@@ -6,9 +6,9 @@ package main
     "compiler/token"
     "compiler/lexer"
     "compiler/dump"
-    "strings"
-    "fmt"
-    "os"
+    "std/strings"
+    "std/fmt"
+    "std/os"
 )
 
 fn tokensJson(toks []token.Token) string {
